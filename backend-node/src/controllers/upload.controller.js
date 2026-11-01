@@ -10,14 +10,25 @@ const Transaction = require("../models/Transaction.model");
 const Job = require("../models/Job.model");
 const { createUploadQueue } = require("../queue/uploadQueue");
 const {
+  createAccumulator,
+  addResults,
+  finalize: finalizeSummary,
+} = require("../services/jobSummary.service");
+const overviewCache = require("../services/overviewCache");
+const {
   notifyJobCompleted,
   notifyJobFailed,
 } = require("../services/email.service");
 
 const AI_ENGINE_URL = process.env.AI_ENGINE_URL || "http://127.0.0.1:8000";
 // Send to the AI engine in chunks. The v2 models use each account's PAST activity as features; the engine keeps a rolling
-// per-job history, so chunks must be sent in TIME ORDER with the same jobId (done below). Larger chunks = fewer round trips.
-const BATCH_SIZE = 20000;
+// per-job history, so chunks must be sent in TIME ORDER with the same jobId (done below).
+// Every chunk makes the engine rebuild the features over its whole rolling history (up to CONTEXT_ROWS rows) plus the
+// new rows, so FEWER, LARGER chunks cut that repeated work (measured on features.py: a 300k-row file spends ~14 s on it
+// at 20k per chunk but ~6 s at 50k). Override with BATCH_SIZE in .env if memory is tight.
+const BATCH_SIZE = parseInt(process.env.BATCH_SIZE || "50000", 10);
+// Mongo writes are split into chunks of this many documents so no single insert freezes the event loop for long.
+const INSERT_CHUNK = parseInt(process.env.INSERT_CHUNK || "10000", 10);
 
 // Shared history: every signed-in user can see the analyses done so far (the analysis / graph / report routes
 // already work that way). Set SHARED_HISTORY=false in .env to restrict jobs to the account that uploaded them.
@@ -32,6 +43,8 @@ const aiClient = axios.create({
   baseURL: AI_ENGINE_URL,
   httpAgent: new http.Agent({ keepAlive: false }),
   timeout: 300000, // 5 min timeout for large batches
+  maxBodyLength: Infinity, // a 50k-row request is ~15 MB and its response ~30 MB
+  maxContentLength: Infinity,
 });
 
 // Multer storage
@@ -242,6 +255,76 @@ function peekRows(filePath, ext, maxRows = 5) {
   });
 }
 
+const yieldToEventLoop = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Turn engine results [from, to) of a batch into Transaction documents. */
+function buildDocs(jobId, batch, results, from, to) {
+  const docs = new Array(to - from);
+  for (let k = from; k < to; k++) {
+    const result = results[k];
+    const tx = batch[k] || {};
+    docs[k - from] = {
+      jobId,
+      transactionId: result.transaction_id,
+      timestamp: tx.timestamp ? new Date(tx.timestamp) : new Date(),
+      fromBank: tx.from_bank,
+      account: tx.account,
+      toBank: tx.to_bank,
+      toAccount: tx.to_account,
+      amountPaid: tx.amount_paid,
+      paymentCurrency: tx.payment_currency,
+      amountReceived: tx.amount_received,
+      receivingCurrency: tx.receiving_currency,
+      paymentFormat: tx.payment_format,
+      isLaundering: tx.is_laundering,
+      riskScore: result.risk_score,
+      riskLevel: result.risk_level,
+      isFraud: result.is_fraud,
+      isolationForestScore: result.isolation_forest_score,
+      autoencoderScore: result.autoencoder_score,
+      gnnScore: result.gnn_score ?? null,
+      fraudCategory: result.fraud_category,
+      shapValues: result.shap_values || {},
+      shapSigned: result.shap_signed || {},
+      graphLinks: tx.to_account ? [tx.to_account] : [],
+      createdAt: new Date(), // lean insert skips schema defaults, so it is set here
+    };
+  }
+  return docs;
+}
+
+/**
+ * Save one batch of results to MongoDB. NEVER rejects — failures are returned so the job can report them.
+ * lean:true = insert plain objects (no per-document Mongoose hydration); ordered:false so one bad document doesn't
+ * block the rest. Written in INSERT_CHUNK pieces with a yield in between so HTTP / Socket.IO stay responsive.
+ */
+async function saveBatch(jobId, batch, results) {
+  let inserted = 0;
+  let error = null;
+  for (let from = 0; from < results.length; from += INSERT_CHUNK) {
+    const docs = buildDocs(
+      jobId,
+      batch,
+      results,
+      from,
+      Math.min(from + INSERT_CHUNK, results.length),
+    );
+    try {
+      const ins = await Transaction.insertMany(docs, {
+        ordered: false,
+        lean: true,
+      });
+      inserted += ins.length;
+    } catch (insertErr) {
+      inserted +=
+        insertErr.insertedDocs?.length || insertErr.result?.insertedCount || 0;
+      error = error || insertErr.writeErrors?.[0]?.errmsg || insertErr.message;
+    }
+    await yieldToEventLoop();
+  }
+  return { inserted, error };
+}
+
 // ─────────────────────────────────────────────
 // FR-18 — jobs are processed by a bounded-concurrency queue
 // (Redis/Bull if REDIS_URL is reachable, otherwise in-process — see
@@ -285,16 +368,19 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
     // Memory note: a 300k-row file used to be held as raw rows + parsed rows + sorted rows + AI results + insert documents
     // at the same time, which exhausted Node's ~2 GB heap. Now each intermediate copy is released as soon as it is no longer
     // needed, and results are saved to MongoDB chunk by chunk instead of all at the end.
+    const tParse = Date.now();
     let rawRows =
       ext === ".csv" ? await parseCSV(filePath) : parseXLSX(filePath);
     let parsedTransactions = new Array(rawRows.length);
     for (let i = 0; i < rawRows.length; i++) {
       parsedTransactions[i] = parseIBMAMLRow(rawRows[i], i);
       rawRows[i] = null;
+      if (i % 25000 === 24999) await yieldToEventLoop(); // keep the API responsive while a big file is parsed
     }
     rawRows = null;
     const transactions = sortByTimestamp(parsedTransactions);
     parsedTransactions = null;
+    const parseMs = Date.now() - tParse;
 
     await Job.findOneAndUpdate(
       { jobId },
@@ -312,7 +398,9 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
       total: transactions.length,
     });
 
-    // ── Send to AI Engine in batches; save each batch's results immediately; keep only running totals in memory ──
+    // ── Send to the AI engine in batches. While the engine scores batch N+1, batch N is being written to MongoDB ──
+    // (before, each step waited for the previous one, so the engine idled during every insert and vice-versa).
+    // At most ONE write is in flight, so memory stays bounded. Only running totals + a tiny summary are kept in memory.
     const totalBatches = Math.ceil(transactions.length / BATCH_SIZE);
     let processed = 0,
       flaggedCount = 0,
@@ -321,69 +409,51 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
       usedGnn = false;
     let insertedCount = 0,
       firstInsertError = null;
+    let engineMs = 0,
+      dbWaitMs = 0;
+    let pendingSave = null;
+    const summaryAcc = createAccumulator();
+    const tag = String(jobId).slice(0, 8);
 
     for (let i = 0; i < totalBatches; i++) {
       const batch = transactions.slice(i * BATCH_SIZE, (i + 1) * BATCH_SIZE);
+
+      const tEngine = Date.now();
       const response = await sendToAIEngine(batch, jobId, useGnn);
+      const engineBatchMs = Date.now() - tEngine;
+      engineMs += engineBatchMs;
       const results = response.results || [];
 
-      let docs = results.map((result, k) => {
-        const tx = batch[k] || {};
-        return {
-          jobId,
-          transactionId: result.transaction_id,
-          timestamp: tx.timestamp ? new Date(tx.timestamp) : new Date(),
-          fromBank: tx.from_bank,
-          account: tx.account,
-          toBank: tx.to_bank,
-          toAccount: tx.to_account,
-          amountPaid: tx.amount_paid,
-          paymentCurrency: tx.payment_currency,
-          amountReceived: tx.amount_received,
-          receivingCurrency: tx.receiving_currency,
-          paymentFormat: tx.payment_format,
-          isLaundering: tx.is_laundering,
-          riskScore: result.risk_score,
-          riskLevel: result.risk_level,
-          isFraud: result.is_fraud,
-          isolationForestScore: result.isolation_forest_score,
-          autoencoderScore: result.autoencoder_score,
-          gnnScore: result.gnn_score ?? null,
-          fraudCategory: result.fraud_category,
-          shapValues: result.shap_values || {},
-          shapSigned: result.shap_signed || {},
-          graphLinks: tx.to_account ? [tx.to_account] : [],
-          createdAt: new Date(), // lean insert skips schema defaults, so it is set here
-        };
-      });
-
-      // lean:true = insert plain objects (no per-document Mongoose hydration) — the main memory/speed saver.
-      // ordered:false so one bad document doesn't block the rest; failures are counted and surfaced, not swallowed.
-      try {
-        const ins = await Transaction.insertMany(docs, {
-          ordered: false,
-          lean: true,
-        });
-        insertedCount += ins.length;
-      } catch (insertErr) {
-        insertedCount +=
-          insertErr.insertedDocs?.length ||
-          insertErr.result?.insertedCount ||
-          0;
-        firstInsertError =
-          firstInsertError ||
-          insertErr.writeErrors?.[0]?.errmsg ||
-          insertErr.message;
+      // The previous batch was written WHILE the engine worked on this one — wait for it only now.
+      let waitedMs = 0;
+      if (pendingSave) {
+        const tWait = Date.now();
+        await pendingSave;
+        waitedMs = Date.now() - tWait;
+        dbWaitMs += waitedMs;
       }
-      docs = null;
+      // Start saving THIS batch in the background and go straight on to the next engine call.
+      pendingSave = saveBatch(jobId, batch, results).then(
+        ({ inserted, error }) => {
+          insertedCount += inserted;
+          firstInsertError = firstInsertError || error;
+        },
+      );
 
+      // cheap in-memory bookkeeping (no database access)
       for (const r of results) {
         if (r.is_fraud) flaggedCount++;
         if (r.risk_level === "Critical") criticalCount++;
         riskSum += r.risk_score;
         if (r.gnn_score !== null && r.gnn_score !== undefined) usedGnn = true;
       }
+      addResults(summaryAcc, results, jobId);
       processed += results.length;
+
+      console.log(
+        `📦 Job ${tag} batch ${i + 1}/${totalBatches}: ${results.length} rows | engine ${(engineBatchMs / 1000).toFixed(1)}s` +
+          ` | waited for previous save ${(waitedMs / 1000).toFixed(1)}s`,
+      );
 
       const progress = 20 + Math.round(((i + 1) / totalBatches) * 75);
       await Job.findOneAndUpdate(
@@ -397,6 +467,12 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
         processed,
         total: transactions.length,
       });
+    }
+
+    if (pendingSave) {
+      const tWait = Date.now();
+      await pendingSave; // the last batch's write
+      dbWaitMs += Date.now() - tWait;
     }
 
     if (insertedCount < processed) {
@@ -421,6 +497,25 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
     const avgRisk = riskSum / Math.max(processed, 1);
     const processingTime = Date.now() - startTime;
 
+    const timings = {
+      rows: processed,
+      batches: totalBatches,
+      batchSize: BATCH_SIZE,
+      parseMs,
+      engineMs,
+      dbWaitMs,
+      totalMs: processingTime,
+      rowsPerSec: Math.round(
+        processed / Math.max(processingTime / 1000, 0.001),
+      ),
+    };
+    console.log(
+      `⏱️  Job ${tag}: ${processed.toLocaleString()} rows in ${(processingTime / 1000).toFixed(1)}s` +
+        ` (${timings.rowsPerSec.toLocaleString()} rows/s) | parse ${(parseMs / 1000).toFixed(1)}s` +
+        ` | engine ${(engineMs / 1000).toFixed(1)}s | waiting on database ${(dbWaitMs / 1000).toFixed(1)}s` +
+        ` | ${totalBatches} batch(es) of ${BATCH_SIZE.toLocaleString()}`,
+    );
+
     const finalJob = await Job.findOneAndUpdate(
       { jobId },
       {
@@ -434,10 +529,13 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
         averageRiskScore: Math.round(avgRisk * 10) / 10,
         processingTimeMs: processingTime,
         usedGnn,
+        summary: finalizeSummary(summaryAcc), // lets the dashboard skip scanning transactions
+        timings,
         completedAt: new Date(),
       },
       { new: true },
     ).lean();
+    overviewCache.clear(); // a finished job must show up on the dashboard immediately
 
     io?.to(`job_${jobId}`).emit("completed", {
       jobId,
@@ -566,7 +664,7 @@ const getJobStatus = async (req, res) => {
     // Analysis page fell back to demo data when opened from the Dashboard.
     const job = await Job.findOne(
       SHARED_HISTORY ? { jobId } : { jobId, userId: req.userId },
-    );
+    ).select("-summary");
     if (!job) return res.status(404).json({ error: "Job not found" });
     res.json(job);
   } catch (err) {
@@ -582,7 +680,7 @@ const getUserJobs = async (req, res) => {
     const jobs = await Job.find({ userId: req.userId })
       .sort({ createdAt: -1 })
       .limit(20)
-      .select("-__v");
+      .select("-__v -summary");
     res.json(jobs);
   } catch (err) {
     res.status(500).json({ error: err.message });

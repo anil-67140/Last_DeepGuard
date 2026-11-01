@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { dashboardAPI, uploadAPI } from "../utils/api";
@@ -19,6 +19,7 @@ import {
 } from "recharts";
 import {
   AlertTriangle,
+  Loader2,
   TrendingUp,
   Activity,
   FileUp,
@@ -168,22 +169,43 @@ export default function DashboardPage() {
     loadData();
   }, []);
 
+  // Earlier analyses get their dashboard summary built once, in the background. While that is happening the charts
+  // are partial, so say so and re-check every few seconds (max 10 times) instead of leaving stale numbers.
+  const [pending, setPending] = useState(0);
+  const retries = useRef(0);
+  useEffect(() => {
+    if (!pending || retries.current >= 10) return;
+    const t = setTimeout(() => {
+      retries.current += 1;
+      dashboardAPI
+        .getOverview()
+        .then((r) => {
+          setOverview(r.data);
+          if (Array.isArray(r.data?.recentJobs)) setJobs(r.data.recentJobs);
+          setPending(r.data?.summaryPending || 0);
+        })
+        .catch(() => {});
+    }, 6000);
+    return () => clearTimeout(t);
+  }, [pending, overview]);
+
   const loadData = async () => {
     setLoading(true);
     try {
       const ovRes = await dashboardAPI.getOverview();
       setOverview(ovRes.data);
+      setPending(ovRes.data?.summaryPending || 0);
       // recentJobs now covers every analysis done so far (not only this account's uploads).
       // Older backends don't send it, so fall back to the user's own job list.
       let list = ovRes.data?.recentJobs;
       if (!Array.isArray(list)) list = (await uploadAPI.getJobs()).data || [];
       setJobs(list);
       setDemo(false);
-    } catch {
+    } catch (e) {
       setOverview(MOCK_OVERVIEW);
       setJobs(MOCK_JOBS);
       setThreshold(0.481);
-      setDemo(true);
+      setDemo(e.response?.status === 429 ? "limit" : "offline");
     } finally {
       setLoading(false);
     }
@@ -302,8 +324,21 @@ export default function DashboardPage() {
         <div className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300 flex items-center gap-2 fade-up">
           <AlertTriangle className="w-4 h-4 flex-shrink-0" />
           <span>
-            Backend unreachable — these numbers are <b>sample demo data</b>, not
-            your real results.
+            {demo === "limit"
+              ? "The API rate limit was hit"
+              : "Backend unreachable"}{" "}
+            — these numbers are <b>sample demo data</b>, not your real results.
+          </span>
+        </div>
+      )}
+
+      {!demo && pending > 0 && (
+        <div className="px-4 py-2.5 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs text-sky-300 flex items-center gap-2 fade-up">
+          <Loader2 className="w-4 h-4 flex-shrink-0 animate-spin" />
+          <span>
+            Indexing {pending} earlier analysis{pending === 1 ? "" : "es"} in
+            the background (one-time) — the charts will include{" "}
+            {pending === 1 ? "it" : "them"} in a few seconds.
           </span>
         </div>
       )}

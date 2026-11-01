@@ -2,13 +2,15 @@ const mongoose = require("mongoose");
 
 const TransactionSchema = new mongoose.Schema(
   {
-    jobId: { type: String, required: true, index: true },
+    // No standalone index on jobId: it is the prefix of the three compound indexes below, so a separate one only
+    // slowed every insert (each index costs one B-tree write per document).
+    jobId: { type: String, required: true },
     transactionId: { type: String, required: true, index: true },
 
     // IBM AML fields
     timestamp: { type: Date, default: Date.now },
-    fromBank: { type: String, index: true },
-    account: { type: String, index: true }, // sender account
+    fromBank: { type: String }, // never used as a filter, so no index
+    account: { type: String }, // sender account — indexed through the compound { account, toAccount } below
     toBank: { type: String },
     toAccount: { type: String, index: true }, // receiver account (for graphLookup)
     amountPaid: { type: Number, default: 0 },

@@ -1,139 +1,65 @@
 const router = require("express").Router();
-const axios = require("axios");
 const { authenticate } = require("../middleware/auth.middleware");
 const Job = require("../models/Job.model");
-const Transaction = require("../models/Transaction.model");
+const { engineGet } = require("../services/engineInfo");
+const overviewCache = require("../services/overviewCache");
+const {
+  mergeSummaries,
+  backfillMissingSummaries,
+} = require("../services/jobSummary.service");
 
-const AI_ENGINE_URL = process.env.AI_ENGINE_URL || "http://127.0.0.1:8000";
-
-// Dashboard overview for current user
 // ── Overview ────────────────────────────────────────────────────────────────
-// SHARED_HISTORY (default on): the dashboard shows EVERY analysis done so far, not just the jobs uploaded by the
-// account you are logged in with. Jobs are stored with the uploader's Supabase user id, so after creating new
-// accounts the old ones used to disappear from the totals / job list. Set SHARED_HISTORY=false to scope to the user.
+// FAST: nothing here touches the Transaction collection any more. Each finished job carries a small pre-computed
+// summary (risk levels, typologies, score histogram, top alerts — see services/jobSummary.service.js), so this just
+// merges a few hundred bytes per job. It used to scan every transaction ever saved (5-7 s, growing with every file).
 //
-// The three heavy aggregations share ONE collection scan ($facet) and the payload is cached for 30 s because the
-// dashboard polls it.
+// SHARED_HISTORY (default on): show EVERY analysis done so far, not only the jobs uploaded by the signed-in account.
+// Set SHARED_HISTORY=false in .env to scope the dashboard to the user's own jobs.
 const SHARED_HISTORY = process.env.SHARED_HISTORY !== "false";
-const OVERVIEW_TTL_MS = 30 * 1000;
-const overviewCache = new Map(); // cacheKey -> { expires, payload }
-const SCORE_BOUNDARIES = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 101]; // last bucket catches exactly 100
 const EMPTY_TOTALS = {
+  jobCount: 0,
   totalTransactions: 0,
   totalFlagged: 0,
   totalCritical: 0,
-  jobCount: 0,
 };
 
 router.get("/overview", authenticate, async (req, res) => {
   try {
-    const userId = req.userId;
-    const cacheKey = SHARED_HISTORY ? "all" : userId;
-    const hit = overviewCache.get(cacheKey);
-    if (hit && hit.expires > Date.now()) return res.json(hit.payload);
+    const cacheKey = SHARED_HISTORY ? "overview:all" : `overview:${req.userId}`;
+    const cached = overviewCache.get(cacheKey);
+    if (cached) return res.json(cached);
 
-    const jobFilter = SHARED_HISTORY ? {} : { userId };
-    const [jobs, totals, jobIdDocs] = await Promise.all([
-      Job.find(jobFilter).sort({ createdAt: -1 }).limit(8).lean(),
-      Job.aggregate([
-        { $match: jobFilter },
-        {
-          $group: {
-            _id: null,
-            jobCount: { $sum: 1 },
-            totalTransactions: { $sum: "$totalTransactions" },
-            totalFlagged: { $sum: "$flaggedCount" },
-            totalCritical: { $sum: "$criticalCount" },
-          },
-        },
-      ]),
-      SHARED_HISTORY
-        ? Promise.resolve(null)
-        : Job.find(jobFilter).select("jobId").lean(),
-    ]);
+    const jobFilter = SHARED_HISTORY ? {} : { userId: req.userId };
+    const jobs = await Job.find(jobFilter)
+      .sort({ createdAt: -1 })
+      .limit(500)
+      .lean();
+    const completed = jobs.filter((j) => j.status === "completed");
 
-    // which transactions to analyse: everything, or only this user's jobs
-    const txMatch = SHARED_HISTORY
-      ? {}
-      : { jobId: { $in: (jobIdDocs || []).map((j) => j.jobId) } };
-    const hasData = SHARED_HISTORY
-      ? totals[0]?.jobCount > 0
-      : txMatch.jobId.$in.length > 0;
-
-    let recentAlerts = [],
-      riskBreakdown = [],
-      categoryBreakdown = [],
-      scoreDistribution = [];
-    if (hasData) {
-      const [alerts, facets] = await Promise.all([
-        Transaction.find({ ...txMatch, isFraud: true })
-          .sort({ riskScore: -1 })
-          .limit(10)
-          .lean(),
-        Transaction.aggregate([
-          { $match: txMatch },
-          {
-            $facet: {
-              risk: [
-                {
-                  $group: {
-                    _id: "$riskLevel",
-                    count: { $sum: 1 },
-                    avgRisk: { $avg: "$riskScore" },
-                  },
-                },
-              ],
-              categories: [
-                { $match: { isFraud: true } },
-                {
-                  $group: {
-                    _id: "$fraudCategory",
-                    count: { $sum: 1 },
-                    avgRisk: { $avg: "$riskScore" },
-                  },
-                },
-                { $sort: { count: -1 } },
-                { $limit: 8 },
-              ],
-              scores: [
-                {
-                  $bucket: {
-                    groupBy: "$riskScore",
-                    boundaries: SCORE_BOUNDARIES,
-                    default: "other",
-                    output: { count: { $sum: 1 } },
-                  },
-                },
-              ],
-            },
-          },
-        ]).catch((err) => {
-          console.warn("⚠️  dashboard facet aggregation failed:", err.message);
-          return null;
-        }),
-      ]);
-      recentAlerts = alerts;
-      const f = facets && facets[0];
-      if (f) {
-        riskBreakdown = f.risk;
-        categoryBreakdown = f.categories;
-        scoreDistribution = f.scores.filter((b) => b._id !== "other");
-      }
+    const totals = { ...EMPTY_TOTALS, jobCount: jobs.length };
+    for (const j of completed) {
+      totals.totalTransactions += j.totalTransactions || 0;
+      totals.totalFlagged += j.flaggedCount || 0;
+      totals.totalCritical += j.criticalCount || 0;
     }
 
+    const merged = mergeSummaries(completed);
+    // Jobs analysed before summaries existed are filled in once, in the background; the next load includes them.
+    const summaryPending = completed.length - merged.withSummary;
+    if (summaryPending > 0) backfillMissingSummaries().catch(() => {});
+
     const payload = {
-      recentJobs: jobs,
-      recentAlerts,
-      riskBreakdown,
-      categoryBreakdown, // flagged transactions per typology (fraudCategory)
-      scoreDistribution, // [{ _id: <bucket start 0..100>, count }]
-      totals: totals[0] || EMPTY_TOTALS,
+      recentJobs: jobs.slice(0, 8).map(({ summary, ...rest }) => rest),
+      recentAlerts: merged.recentAlerts,
+      riskBreakdown: merged.riskBreakdown,
+      categoryBreakdown: merged.categoryBreakdown,
+      scoreDistribution: merged.scoreDistribution,
+      totals,
       scope: SHARED_HISTORY ? "all" : "user",
+      summaryPending,
     };
-    overviewCache.set(cacheKey, {
-      expires: Date.now() + OVERVIEW_TTL_MS,
-      payload,
-    });
+    // while summaries are still being built, keep the cache short so the finished numbers appear quickly
+    overviewCache.set(cacheKey, payload, summaryPending > 0 ? 5000 : undefined);
     res.json(payload);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -166,7 +92,11 @@ router.get("/performance", authenticate, async (req, res) => {
   try {
     const [modelInfoResult, jobStatsResult, recentJobsResult] =
       await Promise.allSettled([
-        axios.get(`${AI_ENGINE_URL}/models/info`, { timeout: 8000 }),
+        // cached for 30 s (stale-on-error): the engine is busy while a file is processed, and this page must not hang or
+        // flip to "offline / demo mode" just because of that
+        engineGet("/models/info", { timeoutMs: 8000 }).then((data) => ({
+          data,
+        })),
         Job.aggregate([
           { $match: { status: "completed" } },
           {
