@@ -151,7 +151,7 @@ def window_features(df):
     sid = codes[:n].astype('int64'); rid = codes[n:].astype('int64')
     t = (df['Timestamp'] - df['Timestamp'].min()).dt.total_seconds().to_numpy().astype('int64')
     ap = df['Amount_Paid'].to_numpy('float64'); ar = df['Amount_Received'].to_numpy('float64')
-    K = np.int64(10**8); out = {}
+    K = np.int64(max(10**8, 2 * int(t.max() if n else 0) + 2 * 86400)); out = {}   # key stride must exceed the time span (long uploads)
     def own(acct, amt, tag):
         order = np.lexsort((np.arange(n), t, acct))
         key = acct[order] * K + t[order]

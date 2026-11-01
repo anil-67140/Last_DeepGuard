@@ -472,8 +472,9 @@ def gnn_edge_scores(F_all: pd.DataFrame, df_sorted: pd.DataFrame):
     for c, k in zip(cfg["cat_cols"], cfg["onehot_dims"]):
         codes = F_all[c].to_numpy()
         a = np.zeros((len(codes), k), "float32")
-        ok = ~np.isnan(codes)
-        a[np.where(ok)[0], codes[ok].astype(int)] = 1.0
+        codes = np.nan_to_num(codes.astype("float64"), nan=-1).astype(int)
+        ok = (codes >= 0) & (codes < k)      # -1 / unseen label -> all-zero row (never wraps to the last column)
+        a[np.where(ok)[0], codes[ok]] = 1.0
         oh.append(a)
     XE = np.hstack([Xs] + oh).astype("float32")
     codes, _ = pd.factorize(pd.concat([df_sorted["Sender"], df_sorted["Receiver"]], ignore_index=True))
@@ -837,3 +838,4 @@ async def update_model_config(update: ModelConfigUpdate):
         logger.warning(f"Config updated in memory but failed to persist: {e}")
     logger.info(f"⚙️  Model config updated: threshold={registry.ensemble_threshold:.4f}, weights={registry.ensemble_weights}")
     return {"ensemble_threshold": registry.ensemble_threshold, "ensemble_weights": registry.ensemble_weights, "message": "Configuration updated"}
+

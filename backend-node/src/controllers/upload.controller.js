@@ -677,7 +677,7 @@ const getJobStatus = async (req, res) => {
  */
 const getUserJobs = async (req, res) => {
   try {
-    const jobs = await Job.find({ userId: req.userId })
+    const jobs = await Job.find(SHARED_HISTORY ? {} : { userId: req.userId })
       .sort({ createdAt: -1 })
       .limit(20)
       .select("-__v -summary");
