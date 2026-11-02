@@ -18,6 +18,8 @@ import {
   Download,
   RotateCcw,
 } from "lucide-react";
+import { formatDuration, getJobTiming } from "../utils/duration";
+import { breakdownText } from "../components/JobTime";
 import { formatDistanceToNow } from "date-fns";
 
 const TABS = [
@@ -200,6 +202,7 @@ function OverviewTab() {
                   "Total",
                   "Flagged",
                   "Status",
+                  "Took",
                   "Created",
                 ].map((h) => (
                   <th
@@ -244,6 +247,14 @@ function OverviewTab() {
                     >
                       {job.status}
                     </span>
+                  </td>
+                  <td
+                    className="px-3 py-2 text-slate-300 tabular-nums whitespace-nowrap"
+                    title={breakdownText(job) || undefined}
+                  >
+                    {job.status === "completed" || job.status === "failed"
+                      ? formatDuration(getJobTiming(job).tookMs)
+                      : "—"}
                   </td>
                   <td className="px-3 py-2 text-slate-400">
                     {formatDistanceToNow(new Date(job.createdAt), {
@@ -1268,6 +1279,7 @@ function LogsTab() {
                   "Status",
                   "Total",
                   "Flagged",
+                  "Took",
                   "Error",
                   "Created",
                 ].map((h) => (
@@ -1314,6 +1326,14 @@ function LogsTab() {
                   <td className="px-3 py-2 text-red-400">
                     {(log.flaggedCount || 0).toLocaleString()}
                   </td>
+                  <td
+                    className="px-3 py-2 text-slate-300 tabular-nums whitespace-nowrap"
+                    title={breakdownText(log) || undefined}
+                  >
+                    {log.status === "completed" || log.status === "failed"
+                      ? formatDuration(getJobTiming(log).tookMs)
+                      : "—"}
+                  </td>
                   <td className="px-3 py-2 text-red-400 max-w-48 truncate">
                     {log.errorMessage || "—"}
                   </td>
@@ -1327,7 +1347,7 @@ function LogsTab() {
               {logs.length === 0 && (
                 <tr>
                   <td
-                    colSpan={8}
+                    colSpan={9}
                     className="px-3 py-8 text-center text-slate-500"
                   >
                     No logs found.

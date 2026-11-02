@@ -547,6 +547,8 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
         clean: processed - flaggedCount,
         avgRisk: Math.round(avgRisk * 10) / 10,
         processingTimeMs: processingTime,
+        timings, // where the time went (parse / engine / database wait) — shown on the job card
+        completedAt: finalJob?.completedAt,
       },
     });
 
@@ -560,10 +562,15 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
       {
         status: "failed",
         errorMessage: err.message,
+        processingTimeMs: Date.now() - startTime, // "failed after 12 s" — previously not recorded at all
       },
       { new: true },
     ).lean();
-    io?.to(`job_${jobId}`).emit("error", { jobId, error: err.message });
+    io?.to(`job_${jobId}`).emit("error", {
+      jobId,
+      error: err.message,
+      processingTimeMs: Date.now() - startTime,
+    });
     await notifyJobFailed(
       failedJob || { jobId, errorMessage: err.message },
       userEmail,

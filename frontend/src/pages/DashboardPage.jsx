@@ -33,6 +33,8 @@ import {
 import { formatDistanceToNow } from "date-fns";
 import ChartTooltip from "../components/viz/ChartTooltip";
 import { LEVEL_COLORS } from "../components/viz/riskBands";
+import { formatDuration, getJobTiming } from "../utils/duration";
+import { breakdownText } from "../components/JobTime";
 
 const AXIS = { fill: "#64748b", fontSize: 11 };
 const nf = (n) => Number(n || 0).toLocaleString();
@@ -785,6 +787,18 @@ export default function DashboardPage() {
                             · {nf(job.totalTransactions)} tx
                           </span>
                         )}
+                        {(done || failed) &&
+                          getJobTiming(job).tookMs !== null && (
+                            <span
+                              className={
+                                failed ? "text-red-300" : "text-emerald-300"
+                              }
+                              title={breakdownText(job) || undefined}
+                            >
+                              · {failed ? "failed after" : "took"}{" "}
+                              {formatDuration(getJobTiming(job).tookMs)}
+                            </span>
+                          )}
                       </p>
                       {!done && !failed && (
                         <div className="h-1 rounded-full bg-slate-700 mt-2 overflow-hidden">

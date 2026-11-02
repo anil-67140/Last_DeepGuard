@@ -3,6 +3,9 @@ import { useParams, useNavigate } from "react-router-dom";
 import { analysisAPI, uploadAPI, reportAPI, dashboardAPI } from "../utils/api";
 import TxExplainPanel from "../components/viz/TxExplainPanel";
 import { LEVEL_COLORS } from "../components/viz/riskBands";
+import { TimeBreakdown } from "../components/JobTime";
+import { formatDuration, getJobTiming } from "../utils/duration";
+import { formatDistanceToNow } from "date-fns";
 import toast from "react-hot-toast";
 import {
   Search,
@@ -21,6 +24,7 @@ import {
   Flame,
   Gauge as GaugeIcon,
   Network,
+  Timer,
 } from "lucide-react";
 
 const RISK_COLORS = {
@@ -30,9 +34,26 @@ const RISK_COLORS = {
   Low: "#22c55e",
 };
 
-function StatTile({ icon: Icon, label, value, sub, color, bar }) {
+function StatTile({
+  icon: Icon,
+  label,
+  value,
+  sub,
+  color,
+  bar,
+  onClick,
+  active,
+}) {
+  const Tag = onClick ? "button" : "div";
   return (
-    <div className="rounded-xl border border-slate-700/60 bg-slate-800/40 px-4 py-3 min-w-0 fade-up">
+    <Tag
+      type={onClick ? "button" : undefined}
+      onClick={onClick}
+      aria-expanded={onClick ? !!active : undefined}
+      className={`rounded-xl border bg-slate-800/40 px-4 py-3 min-w-0 fade-up text-left ${
+        onClick ? "cursor-pointer hover:border-slate-500 " : ""
+      }${active ? "border-emerald-500/50" : "border-slate-700/60"}`}
+    >
       <div className="flex items-center gap-2 mb-1">
         <Icon className="w-3.5 h-3.5" style={{ color }} />
         <span className="eyebrow">{label}</span>
@@ -52,7 +73,7 @@ function StatTile({ icon: Icon, label, value, sub, color, bar }) {
           <p className="text-[11px] text-slate-500 mt-0.5 truncate">{sub}</p>
         )
       )}
-    </div>
+    </Tag>
   );
 }
 
@@ -67,6 +88,7 @@ export default function AnalysisPage() {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [selectedTx, setSelectedTx] = useState(null);
+  const [showTime, setShowTime] = useState(false); // "where did the time go" panel
   const [generatingReport, setGeneratingReport] = useState(false);
   const [threshold, setThreshold] = useState(null); // alert threshold (0-1) from the AI engine — for the gauge marker
   const [demoData, setDemoData] = useState(false); // true when the API was unreachable and sample data is shown
@@ -210,6 +232,15 @@ export default function AnalysisPage() {
               <p className="text-xs text-slate-400">
                 {(j.totalTransactions || 0).toLocaleString()} transactions ·{" "}
                 {j.flaggedCount} flagged
+                {getJobTiming(j).tookMs !== null && (
+                  <>
+                    {" "}
+                    · analysed in{" "}
+                    <span className="text-emerald-300 font-medium">
+                      {formatDuration(getJobTiming(j).tookMs)}
+                    </span>
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -316,18 +347,31 @@ export default function AnalysisPage() {
 
         {/* Job summary */}
         <div
-          className={`px-5 pt-4 grid grid-cols-2 gap-3 ${selectedTx ? "md:grid-cols-3" : "md:grid-cols-5"}`}
+          className={`px-5 pt-4 grid grid-cols-2 gap-3 md:grid-cols-3 ${selectedTx ? "" : "xl:grid-cols-6"}`}
         >
           <StatTile
             icon={Activity}
             label="Transactions"
             color="#38bdf8"
             value={(j.totalTransactions || 0).toLocaleString()}
+            sub="rows analysed"
+          />
+          <StatTile
+            icon={Timer}
+            label="Time taken"
+            color="#34d399"
+            value={formatDuration(getJobTiming(j).tookMs)}
             sub={
-              j.processingTimeMs
-                ? `analysed in ${(j.processingTimeMs / 1000).toFixed(1)}s`
-                : null
+              getJobTiming(j).parts
+                ? `${(getJobTiming(j).rowsPerSec || 0).toLocaleString()} rows/s · details`
+                : j.completedAt
+                  ? `finished ${formatDistanceToNow(new Date(j.completedAt), { addSuffix: true })}`
+                  : null
             }
+            onClick={
+              getJobTiming(j).parts ? () => setShowTime((v) => !v) : undefined
+            }
+            active={showTime}
           />
           <StatTile
             icon={Flame}
@@ -362,6 +406,12 @@ export default function AnalysisPage() {
             sub={j.usedGnn ? "GNN scores included" : "not used for this file"}
           />
         </div>
+
+        {showTime && getJobTiming(j).parts && (
+          <div className="px-5 pt-3 fade-up">
+            <TimeBreakdown job={j} />
+          </div>
+        )}
 
         {/* Filters */}
         <div className="px-5 py-3 border-b border-slate-800 flex items-center gap-3">

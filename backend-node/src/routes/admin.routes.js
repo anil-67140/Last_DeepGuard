@@ -221,7 +221,7 @@ router.get("/logs", authenticate, requireAdmin, async (req, res) => {
         .skip((page - 1) * limit)
         .limit(parseInt(limit))
         .select(
-          "jobId userId originalName status progress totalTransactions flaggedCount errorMessage createdAt completedAt",
+          "jobId userId originalName status progress totalTransactions flaggedCount errorMessage processingTimeMs timings createdAt completedAt",
         )
         .lean(),
       Job.countDocuments(query),
