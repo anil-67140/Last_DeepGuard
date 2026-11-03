@@ -177,7 +177,10 @@ export default function Layout() {
           className={`flex-1 p-3 space-y-1 overflow-y-auto ${collapsed ? "md:overflow-visible" : ""}`}
         >
           <p className={`${sectionLabel} ${hideWhenCollapsed}`}>Navigation</p>
-          {NAV_ITEMS.map((item) => (
+          {NAV_ITEMS.filter(
+            (item) =>
+              item.to !== "/upload" || ["admin", "auditor"].includes(role),
+          ).map((item) => (
             <NavItem key={item.to} {...item} collapsed={collapsed} />
           ))}
 

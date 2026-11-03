@@ -1,3 +1,4 @@
+const AuditLog = require("../models/AuditLog.model");
 const router = require("express").Router();
 const axios = require("axios");
 const {
@@ -161,6 +162,12 @@ router.patch(
           .status(400)
           .json({ error: "role must be admin, auditor, or analyst" });
       }
+      // Don't let an admin lock themselves (and possibly everyone) out of administration.
+      if (userId === req.userId && role !== "admin") {
+        return res.status(400).json({
+          error: "You cannot remove your own admin role — ask another admin.",
+        });
+      }
       // Source of truth: the profiles table.
       const { data: target, error: getErr } =
         await supabase.auth.admin.getUserById(userId);
@@ -211,7 +218,13 @@ router.delete(
 // ── FR-15: View System Logs (Admin) — full audit trail of jobs/uploads ──
 router.get("/logs", authenticate, requireAdmin, async (req, res) => {
   try {
-    const { page = 1, limit = 50, status } = req.query;
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(
+      Math.max(parseInt(req.query.limit, 10) || 50, 1),
+      200,
+    );
+    const status =
+      typeof req.query.status === "string" ? req.query.status : undefined;
     const query = {};
     if (status) query.status = status;
 
@@ -228,6 +241,33 @@ router.get("/logs", authenticate, requireAdmin, async (req, res) => {
     ]);
 
     res.json({ logs, total, page: parseInt(page), limit: parseInt(limit) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── FR-15: security audit trail (logins, uploads, reports, admin actions) — read-only ──
+router.get("/audit", authenticate, requireAdmin, async (req, res) => {
+  try {
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(
+      Math.max(parseInt(req.query.limit, 10) || 50, 1),
+      200,
+    );
+    const query = {};
+    if (typeof req.query.action === "string" && req.query.action)
+      query.action = req.query.action;
+    if (typeof req.query.userId === "string" && req.query.userId)
+      query.userId = req.query.userId;
+    const [entries, total] = await Promise.all([
+      AuditLog.find(query)
+        .sort({ at: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      AuditLog.countDocuments(query),
+    ]);
+    res.json({ entries, total, page, limit });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

@@ -192,6 +192,7 @@ const requireAuditor = (req, res, next) => {
 
 module.exports = {
   authenticate,
+  verifyToken,
   requireAdmin,
   requireAuditor,
   supabase,

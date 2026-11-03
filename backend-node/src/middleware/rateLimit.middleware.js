@@ -1,4 +1,4 @@
-const rateLimit = require('express-rate-limit');
+const rateLimit = require("express-rate-limit");
 
 /**
  * Rate limiting.
@@ -15,16 +15,16 @@ const rateLimit = require('express-rate-limit');
  *                   brute-force protection.
  *   - /api/health and CORS pre-flight (OPTIONS) are never counted.
  */
-const perMinute = parseInt(process.env.RATE_LIMIT_PER_MIN || '600', 10);
-const authPer15 = parseInt(process.env.AUTH_RATE_LIMIT_PER_15MIN || '50', 10);
+const perMinute = parseInt(process.env.RATE_LIMIT_PER_MIN || "600", 10);
+const authPer15 = parseInt(process.env.AUTH_RATE_LIMIT_PER_15MIN || "50", 10);
 
 const generalLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: perMinute,
   standardHeaders: true,
   legacyHeaders: false,
-  skip: (req) => req.method === 'OPTIONS' || req.path === '/health',
-  message: { error: 'Too many requests — please slow down for a few seconds.' },
+  skip: (req) => req.method === "OPTIONS" || req.path === "/health",
+  message: { error: "Too many requests — please slow down for a few seconds." },
 });
 
 const authLimiter = rateLimit({
@@ -32,8 +32,12 @@ const authLimiter = rateLimit({
   max: authPer15,
   standardHeaders: true,
   legacyHeaders: false,
-  skip: (req) => req.method === 'OPTIONS',
-  message: { error: 'Too many sign-in attempts — please try again in a few minutes.' },
+  // /me and /logout are session housekeeping (called on every page load), not sign-in attempts.
+  skip: (req) =>
+    req.method === "OPTIONS" || req.path === "/me" || req.path === "/logout",
+  message: {
+    error: "Too many sign-in attempts — please try again in a few minutes.",
+  },
 });
 
 module.exports = { generalLimiter, authLimiter };

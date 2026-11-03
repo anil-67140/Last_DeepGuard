@@ -25,7 +25,12 @@ const reportRoutes = require("./routes/report.routes");
 const adminRoutes = require("./routes/admin.routes");
 const dashboardRoutes = require("./routes/dashboard.routes");
 
-const { initUploadQueue } = require("./controllers/upload.controller");
+const {
+  initUploadQueue,
+  recoverInterruptedJobs,
+} = require("./controllers/upload.controller");
+const { auditTrail } = require("./middleware/audit.middleware");
+const { verifyToken } = require("./middleware/auth.middleware");
 const { createBackupService } = require("./services/backup.service");
 const {
   dropRedundantTransactionIndexes,
@@ -52,9 +57,25 @@ const io = new Server(server, {
 
 app.set("io", io);
 
+// Only authenticated users may open a socket / subscribe to job progress.
+io.use(async (socket, next) => {
+  try {
+    const token = socket.handshake.auth?.token;
+    const user = token ? await verifyToken(token) : null;
+    if (!user) return next(new Error("Authentication required"));
+    socket.data.userId = user.id;
+    next();
+  } catch (e) {
+    next(new Error("Authentication failed"));
+  }
+});
+
 io.on("connection", (socket) => {
   console.log(`🔌 Client connected: ${socket.id}`);
-  socket.on("join_job", (jobId) => socket.join(`job_${jobId}`));
+  socket.on("join_job", (jobId) => {
+    if (typeof jobId === "string" && jobId.length <= 64)
+      socket.join(`job_${jobId}`);
+  });
   socket.on("disconnect", () =>
     console.log(`🔌 Client disconnected: ${socket.id}`),
   );
@@ -70,6 +91,7 @@ app.use(
 );
 
 // ── Rate Limiting (see middleware/rateLimit.middleware.js for why the old 200-per-15-min limit looked like a disconnect) ──
+app.use("/api", auditTrail);
 app.use("/api/auth", authLimiter);
 app.use("/api/", generalLimiter);
 
@@ -116,6 +138,7 @@ async function startServer() {
 
     // FR-18: queue must exist before the upload route can accept files
     await initUploadQueue(io);
+    await recoverInterruptedJobs();
 
     // Faster inserts: remove index duplicates that older versions of the schema created (one-off, instant)
     await dropRedundantTransactionIndexes();

@@ -16,8 +16,16 @@ const MAX_EDGES = 800; // keep the browser responsive on hub accounts
  */
 const getTransactionGraph = async (req, res) => {
   try {
-    const { transactionId } = req.params;
-    const { jobId } = req.query;
+    const transactionId = String(req.params.transactionId);
+    // Coerce to a plain string: ?jobId[$ne]=x must never reach Mongo as an operator.
+    const jobId =
+      req.query.jobId === undefined
+        ? undefined
+        : String(
+            Array.isArray(req.query.jobId)
+              ? req.query.jobId[0]
+              : req.query.jobId,
+          );
     const hops = Math.min(Math.max(parseInt(req.query.depth) || 3, 1), 6);
     const direction = ["in", "out", "both"].includes(req.query.direction)
       ? req.query.direction

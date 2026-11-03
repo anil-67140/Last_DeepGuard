@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
+import { useSelector } from "react-redux";
 import { analysisAPI, uploadAPI, reportAPI, dashboardAPI } from "../utils/api";
 import TxExplainPanel from "../components/viz/TxExplainPanel";
 import { LEVEL_COLORS } from "../components/viz/riskBands";
@@ -78,6 +79,9 @@ function StatTile({
 }
 
 export default function AnalysisPage() {
+  const canGenerate = ["admin", "auditor"].includes(
+    useSelector((s) => s.auth.role),
+  ); // FR-17
   const { jobId } = useParams();
   const navigate = useNavigate();
   const [job, setJob] = useState(null);
@@ -277,18 +281,20 @@ export default function AnalysisPage() {
               JSON
             </button>
 
-            <button
-              onClick={handleDownloadReport}
-              disabled={generatingReport}
-              className="btn-primary text-xs flex items-center gap-1.5"
-            >
-              {generatingReport ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              ) : (
-                <Download className="w-3 h-3" />
-              )}
-              PDF Report
-            </button>
+            {canGenerate && (
+              <button
+                onClick={handleDownloadReport}
+                disabled={generatingReport}
+                className="btn-primary text-xs flex items-center gap-1.5"
+              >
+                {generatingReport ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Download className="w-3 h-3" />
+                )}
+                PDF Report
+              </button>
+            )}
 
             <button
               onClick={handleVerifyReport}

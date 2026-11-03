@@ -76,29 +76,96 @@ const upload = multer({
 }).single("file");
 
 /**
+ * The original Kaggle IBM-AML files have TWO columns literally named "Account"
+ * (sender, then receiver). csv-parser silently overwrites the first with the
+ * second, which loses the sender and makes the file fail validation. Rename
+ * repeated headers pandas-style ("Account", "Account.1", ...) and strip any BOM.
+ */
+function csvOptions() {
+  const seen = {};
+  return {
+    mapHeaders: ({ header }) => {
+      const h = String(header)
+        .replace(/^\uFEFF/, "")
+        .trim();
+      seen[h] = (seen[h] || 0) + 1;
+      return seen[h] === 1 ? h : `${h}.${seen[h] - 1}`;
+    },
+  };
+}
+
+/**
+ * Excel stores dates as serial numbers (e.g. 44805.0138). Convert those (and
+ * Date objects) to "YYYY/MM/DD HH:mm" which the AI engine and Mongo both parse.
+ */
+function normalizeTimestamp(v) {
+  if (v === undefined || v === null || v === "")
+    return new Date().toISOString();
+  const pad = (n) => String(n).padStart(2, "0");
+  const fmt = (d) =>
+    `${d.getUTCFullYear()}/${pad(d.getUTCMonth() + 1)}/${pad(d.getUTCDate())} ` +
+    `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  if (v instanceof Date) return fmt(v);
+  const n =
+    typeof v === "number"
+      ? v
+      : /^\d+(\.\d+)?$/.test(String(v).trim())
+        ? Number(v)
+        : NaN;
+  if (!Number.isNaN(n) && n > 20000 && n < 80000) {
+    return fmt(new Date(Math.round((n - 25569) * 86400 * 1000)));
+  }
+  return String(v);
+}
+
+/** Read a column by any of several header spellings (CSV "Account.1", XLSX "Account_1"). */
+const pick = (row, keys) => {
+  for (const k of keys)
+    if (row[k] !== undefined && row[k] !== "") return row[k];
+  return undefined;
+};
+
+/**
  * Parse IBM AML CSV/XLSX into transaction objects
  */
 function parseIBMAMLRow(row, idx) {
   // IBM AML columns: Timestamp, From Bank, Account, To Bank, Account.1,
   // Amount Received, Receiving Currency, Amount Paid, Payment Currency,
   // Payment Format, Is Laundering
+  // Excel hands back numbers for cells like From Bank / all-digit account ids, but the AI engine
+  // expects text there (it would reject the WHOLE batch with a 422) — so ids are always strings.
+  // Amounts must be finite and >= 0 for the same reason (one bad row must not sink a 100 MB job).
+  const text = (v, def = "") =>
+    v === undefined || v === null || v === "" ? def : String(v).trim();
+  const amount = (v) => {
+    const n = parseFloat(String(v ?? "").replace(/,/g, ""));
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  const flag = parseInt(pick(row, ["Is Laundering", "is_laundering"]), 10);
   return {
-    transaction_id: row["Transaction ID"] || row["Id"] || `TX-${idx + 1}`,
-    timestamp: row["Timestamp"] || row["timestamp"] || new Date().toISOString(),
-    from_bank: row["From Bank"] || row["from_bank"] || "",
-    account: row["Account"] || row["account"] || "",
-    to_bank: row["To Bank"] || row["to_bank"] || "",
-    to_account: row["Account.1"] || row["to_account"] || row["ToAccount"] || "",
-    amount_paid: parseFloat(row["Amount Paid"] || row["amount_paid"] || 0),
-    payment_currency:
-      row["Payment Currency"] || row["payment_currency"] || "USD",
-    amount_received: parseFloat(
-      row["Amount Received"] || row["amount_received"] || 0,
+    transaction_id: text(pick(row, ["Transaction ID", "Id"]), `TX-${idx + 1}`),
+    timestamp: normalizeTimestamp(pick(row, ["Timestamp", "timestamp"])),
+    from_bank: text(pick(row, ["From Bank", "from_bank"])),
+    account: text(pick(row, ["Account", "account"])),
+    to_bank: text(pick(row, ["To Bank", "to_bank"])),
+    to_account: text(
+      pick(row, ["Account.1", "Account_1", "to_account", "ToAccount"]),
     ),
-    receiving_currency:
-      row["Receiving Currency"] || row["receiving_currency"] || "USD",
-    payment_format: row["Payment Format"] || row["payment_format"] || "Wire",
-    is_laundering: parseInt(row["Is Laundering"] || row["is_laundering"] || 0),
+    amount_paid: amount(pick(row, ["Amount Paid", "amount_paid"])),
+    payment_currency: text(
+      pick(row, ["Payment Currency", "payment_currency"]),
+      "USD",
+    ),
+    amount_received: amount(pick(row, ["Amount Received", "amount_received"])),
+    receiving_currency: text(
+      pick(row, ["Receiving Currency", "receiving_currency"]),
+      "USD",
+    ),
+    payment_format: text(
+      pick(row, ["Payment Format", "payment_format"]),
+      "Wire",
+    ),
+    is_laundering: Number.isFinite(flag) ? flag : 0,
   };
 }
 
@@ -125,7 +192,7 @@ function validateAMLSchema(rawRows) {
     { label: "a sender account column", aliases: ["Account", "account"] },
     {
       label: "a receiver account column",
-      aliases: ["Account.1", "to_account", "ToAccount"],
+      aliases: ["Account.1", "Account_1", "to_account", "ToAccount"],
     },
     {
       label: "an amount column",
@@ -191,7 +258,7 @@ function parseCSV(filePath) {
   return new Promise((resolve, reject) => {
     const rows = [];
     fs.createReadStream(filePath)
-      .pipe(csv())
+      .pipe(csv(csvOptions()))
       .on("data", (row) => rows.push(row))
       .on("end", () => resolve(rows))
       .on("error", reject);
@@ -239,7 +306,7 @@ function peekRows(filePath, ext, maxRows = 5) {
       resolve(rows.slice(0, maxRows));
     };
     stream
-      .pipe(csv())
+      .pipe(csv(csvOptions()))
       .on("data", (row) => {
         if (settled) return;
         rows.push(row);
@@ -337,6 +404,35 @@ async function initUploadQueue(io) {
   ioRef = io;
   uploadQueue = await createUploadQueue({ processor: processUploadJob });
   return uploadQueue;
+}
+
+/**
+ * In-process queue mode keeps jobs in memory, so a restart/crash orphans any job
+ * that was queued or running: it stays "analyzing" forever in the UI. Mark such
+ * jobs failed (and drop their partial transactions) so users can simply re-upload.
+ * In Redis mode Bull persists and retries jobs itself, so nothing is touched.
+ */
+async function recoverInterruptedJobs() {
+  if (!uploadQueue || uploadQueue.mode !== "memory") return 0;
+  const stuck = await Job.find({ status: { $nin: ["completed", "failed"] } })
+    .select("jobId")
+    .lean();
+  for (const j of stuck) {
+    await Transaction.deleteMany({ jobId: j.jobId });
+    await Job.updateOne(
+      { jobId: j.jobId },
+      {
+        status: "failed",
+        errorMessage:
+          "Interrupted by a server restart — please upload the file again.",
+      },
+    );
+  }
+  if (stuck.length)
+    console.warn(
+      `♻️  Marked ${stuck.length} interrupted job(s) as failed after restart`,
+    );
+  return stuck.length;
 }
 
 async function getUploadQueue() {
@@ -566,6 +662,20 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
       },
       { new: true },
     ).lean();
+    // A failed job must not leave half its transactions behind: they would be
+    // counted by dashboard/graph queries but belong to no completed analysis.
+    try {
+      const del = await Transaction.deleteMany({ jobId });
+      if (del.deletedCount)
+        console.log(
+          `🧹 Removed ${del.deletedCount} partial transactions of failed job ${jobId}`,
+        );
+    } catch (cleanupErr) {
+      console.error(
+        `Partial-result cleanup failed for ${jobId}:`,
+        cleanupErr.message,
+      );
+    }
     io?.to(`job_${jobId}`).emit("error", {
       jobId,
       error: err.message,
@@ -699,6 +809,7 @@ module.exports = {
   getJobStatus,
   getUserJobs,
   initUploadQueue,
+  recoverInterruptedJobs,
   getQueueStatus,
   _internals: { processUploadJob, peekRows, validateAMLSchema, parseIBMAMLRow },
 };

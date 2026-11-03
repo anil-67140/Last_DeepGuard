@@ -70,7 +70,10 @@ app = FastAPI(
     description="AML fraud detection: Autoencoder + XGBoost (+ Isolation Forest signal, optional GNN) with SHAP explanations",
     version="2.0.0",
 )
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+# The engine is an INTERNAL service (only the Node backend calls it); browsers never need direct access.
+# Override with ENGINE_CORS_ORIGINS="http://a,http://b" if you really need to.
+_origins = [o.strip() for o in os.getenv("ENGINE_CORS_ORIGINS", "http://localhost:5173,http://localhost:4000").split(",") if o.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 
 def _read_json(path, default=None):
@@ -822,13 +825,23 @@ async def get_model_config():
 async def update_model_config(update: ModelConfigUpdate):
     if registry.is_demo_mode():
         raise HTTPException(status_code=400, detail="Cannot update config in demo mode (no models loaded)")
+    # Validate EVERYTHING first, then apply — a rejected request must not change anything.
+    if update.ensemble_threshold is not None and not (0.0 <= update.ensemble_threshold <= 1.0):
+        raise HTTPException(status_code=400, detail="ensemble_threshold must be between 0 and 1")
+    if update.ensemble_weights is not None:
+        allowed = {"xgboost", "autoencoder", "isolation_forest", "gnn"}
+        unknown = set(update.ensemble_weights) - allowed
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"unknown model(s) in ensemble_weights: {sorted(unknown)}; allowed: {sorted(allowed)}")
+        if any(v < 0 for v in update.ensemble_weights.values()):
+            raise HTTPException(status_code=400, detail="ensemble_weights must not be negative")
+        total = sum(update.ensemble_weights.values())
+        if abs(total - 1.0) > 0.01:
+            raise HTTPException(status_code=400, detail=f"ensemble_weights must sum to 1.0 (got {total:.3f})")
     if update.ensemble_threshold is not None:
         registry.ensemble_threshold = update.ensemble_threshold
         registry.metadata["ensemble_threshold"] = update.ensemble_threshold
     if update.ensemble_weights is not None:
-        total = sum(update.ensemble_weights.values())
-        if abs(total - 1.0) > 0.01:
-            raise HTTPException(status_code=400, detail=f"ensemble_weights must sum to 1.0 (got {total:.3f})")
         registry.ensemble_weights = update.ensemble_weights
         registry.metadata["ensemble_weights"] = update.ensemble_weights
     try:
@@ -838,4 +851,3 @@ async def update_model_config(update: ModelConfigUpdate):
         logger.warning(f"Config updated in memory but failed to persist: {e}")
     logger.info(f"⚙️  Model config updated: threshold={registry.ensemble_threshold:.4f}, weights={registry.ensemble_weights}")
     return {"ensemble_threshold": registry.ensemble_threshold, "ensemble_weights": registry.ensemble_weights, "message": "Configuration updated"}
-

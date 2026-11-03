@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { useDropzone } from "react-dropzone";
 import { io } from "socket.io-client";
-import { uploadAPI, adminAPI } from "../utils/api";
+import { uploadAPI, adminAPI, supabase } from "../utils/api";
 import { addJob, updateJob } from "../store";
 import toast from "react-hot-toast";
 import {
@@ -103,7 +103,13 @@ export default function UploadPage() {
   };
 
   useEffect(() => {
-    const s = io(SOCKET_URL);
+    // The backend only accepts authenticated sockets; the token is re-read on every (re)connect.
+    const s = io(SOCKET_URL, {
+      auth: async (cb) => {
+        const { data } = await supabase.auth.getSession();
+        cb({ token: data.session?.access_token });
+      },
+    });
     socketRef.current = s;
     setSocket(s);
     const patch = (jobId, fn) =>

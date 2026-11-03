@@ -1,6 +1,9 @@
 const router = require("express").Router();
 const { engineGet } = require("../services/engineInfo");
-const { authenticate } = require("../middleware/auth.middleware");
+const {
+  authenticate,
+  requireAuditor,
+} = require("../middleware/auth.middleware");
 const {
   uploadFile,
   getJobStatus,
@@ -23,7 +26,8 @@ router.get("/gnn-status", authenticate, async (req, res) => {
   }
 });
 
-router.post("/", authenticate, uploadFile);
+// FR-17: Analysts are view-only; only Auditor/Admin may upload.
+router.post("/", authenticate, requireAuditor, uploadFile);
 router.get("/jobs", authenticate, getUserJobs);
 router.get("/jobs/:jobId", authenticate, getJobStatus);
 

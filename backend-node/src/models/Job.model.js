@@ -32,6 +32,7 @@ const JobSchema = new mongoose.Schema(
     reportUrl: { type: String },
     reportHash: { type: String }, // SHA-256 evidence fingerprint — FR-11
     reportGeneratedAt: { type: Date }, // FR-11
+    reportSignature: { type: String }, // HMAC-SHA256(hash + timestamp) — only the server can produce it
     createdAt: { type: Date, default: Date.now },
     completedAt: { type: Date },
   },
