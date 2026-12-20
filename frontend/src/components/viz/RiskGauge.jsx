@@ -24,7 +24,7 @@ export default function RiskGauge({ score = 0, level, threshold }) {
     <div className="flex flex-col items-center">
       <svg viewBox="0 0 220 152" className="w-full max-w-[250px]" role="img"
            aria-label={`Risk score ${s.toFixed(0)} out of 100, ${level} risk`}>
-        <path d={arc(0, 180)} fill="none" stroke="#1e293b" strokeWidth="16" strokeLinecap="round" />
+        <path d={arc(0, 180)} fill="none" stroke="#161c29" strokeWidth="16" strokeLinecap="round" />
         {list.map(b => (
           <path key={b.level} d={arc(toDeg(b.from) + 0.6, toDeg(b.to) - 0.6)} fill="none"
                 stroke={LEVEL_COLORS[b.level]} strokeOpacity={b.level === level ? 1 : 0.28} strokeWidth="14" />
@@ -35,7 +35,7 @@ export default function RiskGauge({ score = 0, level, threshold }) {
         {/* needle */}
         <line x1={CX} y1={CY} x2={nx} y2={ny} stroke={color} strokeWidth="3.5" strokeLinecap="round"
               style={{ transition: 'all .8s cubic-bezier(.2,.8,.2,1)' }} />
-        <circle cx={CX} cy={CY} r="7" fill="#0f172a" stroke={color} strokeWidth="3" />
+        <circle cx={CX} cy={CY} r="7" fill="#0c111b" stroke={color} strokeWidth="3" />
         <text x={CX} y={CY + 27} textAnchor="middle" fontSize="26" fontWeight="700" fill="#fff">{s.toFixed(0)}</text>
         <text x={CX} y={CY + 41} textAnchor="middle" fontSize="8.5" letterSpacing="1" fill="#64748b">RISK SCORE / 100</text>
       </svg>

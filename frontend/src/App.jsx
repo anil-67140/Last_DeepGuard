@@ -1,29 +1,29 @@
-import { useEffect } from "react";
+import { useEffect, Suspense } from "react";
 import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { supabase, fetchRole } from "./utils/api";
-import { setUser, clearUser, setAuthReady } from "./store";
+import { setUser, clearUser, setAuthReady, store } from "./store";
 
-import LoginPage from "./pages/LoginPage";
-import DashboardPage from "./pages/DashboardPage";
-import UploadPage from "./pages/UploadPage";
-import AnalysisPage from "./pages/AnalysisPage";
-import GraphPage from "./pages/GraphPage";
-import ReportsPage from "./pages/ReportsPage";
-import PerformancePage from "./pages/PerformancePage";
-import AdminPage from "./pages/AdminPage";
 import Layout from "./components/Layout";
+import { PageLoader } from "./components/ui";
+import { pages } from "./pages/lazy";
+
+const {
+  LoginPage,
+  DashboardPage,
+  UploadPage,
+  AnalysisPage,
+  GraphPage,
+  ReportsPage,
+  PerformancePage,
+  AdminPage,
+} = pages;
 
 function ProtectedRoute({ children, adminOnly = false, auditorOnly = false }) {
   const { user, role, ready } = useSelector((s) => s.auth);
   // Wait for the stored session to be restored before deciding — otherwise every page refresh
   // redirects to /login (and /admin to /dashboard) before the user/role have loaded.
-  if (!ready)
-    return (
-      <div style={{ padding: 40, textAlign: "center", color: "#94a3b8" }}>
-        Loading…
-      </div>
-    );
+  if (!ready) return <PageLoader full />;
   if (!user) return <Navigate to="/login" replace />;
   if (adminOnly && role !== "admin")
     return <Navigate to="/dashboard" replace />;
@@ -77,6 +77,9 @@ export default function App() {
 
   useEffect(() => {
     // Restore session on mount
+    // Supabase re-fires SIGNED_IN when the tab regains focus. Re-checking the role then is fine, but if the backend
+    // is momentarily unreachable we keep the role we already had for the same user instead of silently demoting
+    // an admin/auditor to "analyst" (their menu items used to vanish until a reload).
     const applySession = async (session) => {
       let role = null;
       try {
@@ -84,6 +87,8 @@ export default function App() {
       } catch {
         /* backend down: fall back to least privilege */
       }
+      const prev = store.getState().auth;
+      if (!role && prev.user?.id === session.user?.id) role = prev.role;
       dispatch(setUser({ user: session.user, session, role })); // role from the profiles table
     };
 
@@ -108,42 +113,44 @@ export default function App() {
   }, []);
 
   return (
-    <Routes>
-      <Route path="/login" element={<LoginPage />} />
+    <Suspense fallback={<PageLoader full />}>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
 
-      <Route
-        path="/"
-        element={
-          <ProtectedRoute>
-            <Layout />
-          </ProtectedRoute>
-        }
-      >
-        <Route index element={<Navigate to="/dashboard" replace />} />
-        <Route path="dashboard" element={<DashboardPage />} />
         <Route
-          path="upload"
+          path="/"
           element={
-            <ProtectedRoute auditorOnly>
-              <UploadPage />
+            <ProtectedRoute>
+              <Layout />
             </ProtectedRoute>
           }
-        />
-        <Route path="analysis/:jobId" element={<AnalysisPage />} />
-        <Route path="graph/:transactionId" element={<GraphPage />} />
-        <Route path="reports" element={<ReportsPage />} />
-        <Route path="performance" element={<PerformancePage />} />
-        <Route
-          path="admin"
-          element={
-            <ProtectedRoute adminOnly>
-              <AdminPage />
-            </ProtectedRoute>
-          }
-        />
-      </Route>
+        >
+          <Route index element={<Navigate to="/dashboard" replace />} />
+          <Route path="dashboard" element={<DashboardPage />} />
+          <Route
+            path="upload"
+            element={
+              <ProtectedRoute auditorOnly>
+                <UploadPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="analysis/:jobId" element={<AnalysisPage />} />
+          <Route path="graph/:transactionId" element={<GraphPage />} />
+          <Route path="reports" element={<ReportsPage />} />
+          <Route path="performance" element={<PerformancePage />} />
+          <Route
+            path="admin"
+            element={
+              <ProtectedRoute adminOnly>
+                <AdminPage />
+              </ProtectedRoute>
+            }
+          />
+        </Route>
 
-      <Route path="*" element={<Navigate to="/dashboard" replace />} />
-    </Routes>
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+      </Routes>
+    </Suspense>
   );
 }

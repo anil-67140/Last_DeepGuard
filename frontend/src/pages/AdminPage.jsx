@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { adminAPI } from "../utils/api";
+import { adminAPI, saveBlob } from "../utils/api";
+import { useSearchParams } from "react-router-dom";
+import { PageHeader } from "../components/ui";
 import toast from "react-hot-toast";
 import {
   Users,
@@ -17,6 +19,7 @@ import {
   ListOrdered,
   Download,
   RotateCcw,
+  Settings as SettingsIcon,
 } from "lucide-react";
 import { formatDuration, getJobTiming } from "../utils/duration";
 import { breakdownText } from "../components/JobTime";
@@ -74,26 +77,31 @@ class TabErrorBoundary extends React.Component {
 }
 
 export default function AdminPage() {
-  const [tab, setTab] = useState("overview");
+  // The open tab lives in the URL (?tab=users), so a refresh or a shared link opens the same tab.
+  const [params, setParams] = useSearchParams();
+  const tab = TABS.some((t) => t.id === params.get("tab"))
+    ? params.get("tab")
+    : "overview";
+  const setTab = (id) => setParams(id === "overview" ? {} : { tab: id }, { replace: true });
 
   return (
-    <div className="p-6 space-y-6">
-      <div>
-        <h1 className="text-xl font-bold text-white">Admin Panel</h1>
-        <p className="text-slate-400 text-sm mt-1">
-          System overview and management
-        </p>
-      </div>
+    <div className="page">
+      <PageHeader
+        icon={SettingsIcon}
+        title="Admin panel"
+        sub="Manage users, AI model settings, the processing queue, backups and system logs."
+      />
 
-      <div className="flex items-center gap-1 border-b border-slate-800">
+      <div className="flex items-center gap-1 p-1 rounded-2xl bg-slate-900/70 border border-slate-800 overflow-x-auto w-full sm:w-fit">
         {TABS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             onClick={() => setTab(id)}
-            className={`flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors
-              ${tab === id ? "border-sky-400 text-sky-400" : "border-transparent text-slate-400 hover:text-slate-200"}`}
+            aria-pressed={tab === id}
+            className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap transition-colors
+              ${tab === id ? "bg-slate-700 text-white shadow-sm" : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"}`}
           >
-            <Icon className="w-3.5 h-3.5" />
+            <Icon className={`w-3.5 h-3.5 ${tab === id ? "text-sky-300" : ""}`} />
             {label}
           </button>
         ))}
@@ -189,7 +197,7 @@ function OverviewTab() {
         ))}
       </div>
 
-      <div className="card">
+      <div className="card-glass">
         <h3 className="text-sm font-semibold text-white mb-4">All Jobs</h3>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
@@ -295,7 +303,10 @@ function UsersTab() {
         setUsers(Array.isArray(r.data) ? r.data : []);
         setError(null);
       })
-      .catch((err) => setError(err.message))
+      .catch((err) =>
+        // only a real server answer can be a Supabase-key problem; "server unreachable" is not
+        setError({ message: err.message, offline: !!err.isNetworkError }),
+      )
       .finally(() => setLoading(false));
   };
 
@@ -362,7 +373,7 @@ function UsersTab() {
 
   return (
     <div className="space-y-4">
-      <div className="card">
+      <div className="card-glass">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold text-white">User Accounts</h3>
           <div className="flex items-center gap-3">
@@ -449,15 +460,20 @@ function UsersTab() {
         )}
       </div>
 
-      <div className="card">
+      <div className="card-glass">
         {error && (
           <div className="bg-amber-950/30 border border-amber-800/40 rounded-lg p-3 mb-4">
-            <p className="text-xs text-amber-300">
-              Could not reach Supabase admin API: {error}. Make sure{" "}
-              <code className="font-mono">SUPABASE_SERVICE_KEY</code> in the
-              backend's <code className="font-mono">.env</code> is the{" "}
-              <strong>service_role</strong> key, not the anon key.
-            </p>
+            {error.offline ? (
+              <p className="text-xs text-amber-300">{error.message}</p>
+            ) : (
+              <p className="text-xs text-amber-300">
+                Could not reach Supabase admin API:{" "}
+                {String(error.message).replace(/\.+$/, "")}. Make sure{" "}
+                <code className="font-mono">SUPABASE_SERVICE_KEY</code> in the
+                backend's <code className="font-mono">.env</code> is the{" "}
+                <strong>service_role</strong> key, not the anon key.
+              </p>
+            )}
           </div>
         )}
 
@@ -656,7 +672,7 @@ function ModelsTab() {
 
   if (error) {
     return (
-      <div className="card">
+      <div className="card-glass">
         <p className="text-xs text-amber-300">
           Could not reach the AI Engine config endpoint: {error}. Make sure the
           AI Engine (FastAPI, port 8000) is running.
@@ -667,7 +683,7 @@ function ModelsTab() {
 
   return (
     <div className="space-y-6">
-      <div className="card">
+      <div className="card-glass">
         <h3 className="text-sm font-semibold text-white mb-1">
           Fraud Threshold
         </h3>
@@ -707,7 +723,7 @@ function ModelsTab() {
         </div>
       </div>
 
-      <div className="card">
+      <div className="card-glass">
         <h3 className="text-sm font-semibold text-white mb-1">
           Ensemble Weights
         </h3>
@@ -785,7 +801,7 @@ function ModelsTab() {
         )}
       </div>
 
-      <div className="card">
+      <div className="card-glass">
         <div className="flex items-center justify-between mb-1">
           <h3 className="text-sm font-semibold text-white flex items-center gap-2">
             <Network className="w-4 h-4 text-purple-400" /> Graph Neural Network
@@ -866,7 +882,7 @@ function ModelsTab() {
       </div>
 
       {config?.model_performance && (
-        <div className="card">
+        <div className="card-glass">
           <h3 className="text-sm font-semibold text-white mb-3">
             Model Performance (from training)
           </h3>
@@ -939,7 +955,7 @@ function QueueTab() {
 
   if (error)
     return (
-      <div className="card">
+      <div className="card-glass">
         <p className="text-xs text-amber-300">
           Could not reach the backend: {error}
         </p>
@@ -1077,12 +1093,7 @@ function BackupsTab() {
   const handleDownload = async (name) => {
     try {
       const res = await adminAPI.downloadBackup(name);
-      const url = URL.createObjectURL(new Blob([res.data]));
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = name;
-      a.click();
-      URL.revokeObjectURL(url);
+      saveBlob(new Blob([res.data]), name);
     } catch (err) {
       toast.error(
         "Download failed: " + (err.response?.data?.error || err.message),
@@ -1137,14 +1148,14 @@ function BackupsTab() {
       </div>
 
       {error && (
-        <div className="card">
+        <div className="card-glass">
           <p className="text-xs text-amber-300">
             Could not reach the backend: {error}
           </p>
         </div>
       )}
 
-      <div className="card">
+      <div className="card-glass">
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b border-slate-700">
@@ -1246,7 +1257,7 @@ function LogsTab() {
   }, [statusFilter]);
 
   return (
-    <div className="card">
+    <div className="card-glass">
       <div className="flex items-center justify-between mb-4">
         <h3 className="text-sm font-semibold text-white">
           System Logs — Upload & Processing Audit Trail

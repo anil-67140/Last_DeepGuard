@@ -18,7 +18,7 @@ export function RiskDial({ score = 0, level = 'Low', size = 64 }) {
   const pct = Math.max(0, Math.min(score, 100)) / 100
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" role="img" aria-label={`Risk score ${Math.round(score)} out of 100, ${level}`}>
-      <circle cx="32" cy="32" r={r} fill="none" stroke="#1e293b" strokeWidth="6" />
+      <circle cx="32" cy="32" r={r} fill="none" stroke="#161c29" strokeWidth="6" />
       <circle cx="32" cy="32" r={r} fill="none" stroke={levelStyle(level).line} strokeWidth="6" strokeLinecap="round"
         strokeDasharray={`${len * pct} ${len}`} transform="rotate(-90 32 32)" />
       <text x="32" y="37" textAnchor="middle" fontSize="16" fontWeight="700" fill="#f1f5f9">{Math.round(score)}</text>

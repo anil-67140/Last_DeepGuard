@@ -90,6 +90,24 @@ app.use(
   }),
 );
 
+// ── Response compression ──
+// JSON pages (transaction lists with SHAP values, graph payloads, dashboard overview) shrink 5-10x with gzip,
+// which is most of the wait on a slow link. Loaded optionally so an older install without the package still starts.
+// File downloads (PDF / CSV / JSON exports / backups) are skipped: they stream and the browser shows progress.
+try {
+  const compression = require("compression");
+  app.use(
+    compression({
+      threshold: 1024,
+      filter: (req, res) =>
+        !/\/export|\/reports\/generate|\/backups\/.+\/download/.test(req.path) &&
+        compression.filter(req, res),
+    }),
+  );
+} catch {
+  console.warn("⚠️  'compression' not installed — run npm install in backend-node for faster API responses");
+}
+
 // ── Rate Limiting (see middleware/rateLimit.middleware.js for why the old 200-per-15-min limit looked like a disconnect) ──
 app.use("/api", auditTrail);
 app.use("/api/auth", authLimiter);

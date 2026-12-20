@@ -4,7 +4,19 @@ import { useNavigate } from "react-router-dom";
 import { supabase, fetchRole } from "../utils/api";
 import { setUser } from "../store";
 import toast from "react-hot-toast";
-import { Shield, Eye, EyeOff, Loader2, MailCheck } from "lucide-react";
+import {
+  Eye,
+  EyeOff,
+  Loader2,
+  MailCheck,
+  Mail,
+  Lock,
+  ArrowRight,
+  Brain,
+  Sparkles,
+  Network,
+  FileCheck2,
+} from "lucide-react";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -12,6 +24,7 @@ export default function LoginPage() {
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [isRegister, setIsRegister] = useState(false);
+  const [capsOn, setCapsOn] = useState(false);
   const [confirmEmail, setConfirmEmail] = useState(null); // set after sign-up -> shows the "check your email" screen
   const authUser = useSelector((s) => s.auth.user);
   const dispatch = useDispatch();
@@ -24,7 +37,10 @@ export default function LoginPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!email || !password) return toast.error("Please fill all fields");
+    if (!email || !password)
+      return toast.error("Please enter your email and password");
+    if (isRegister && password.length < 6)
+      return toast.error("Password must be at least 6 characters");
     setLoading(true);
     try {
       if (isRegister) {
@@ -102,68 +118,104 @@ export default function LoginPage() {
     }
   };
 
+  const FEATURES = [
+    {
+      icon: Brain,
+      title: "Three-model detection",
+      text: "Autoencoder → XGBoost scoring with an Isolation Forest anomaly signal.",
+    },
+    {
+      icon: Sparkles,
+      title: "Explainable by design",
+      text: "SHAP shows exactly which behaviours pushed each risk score up or down.",
+    },
+    {
+      icon: Network,
+      title: "Network tracing",
+      text: "Follow money across accounts in an interactive transaction graph.",
+    },
+    {
+      icon: FileCheck2,
+      title: "Tamper-evident reports",
+      text: "PDF forensic reports sealed with a SHA-256 evidence hash.",
+    },
+  ];
+
   return (
-    <div className="min-h-screen bg-slate-900 flex">
+    <div className="min-h-screen flex app-bg">
       {/* Left — Branding */}
-      <div className="hidden lg:flex lg:w-1/2 flex-col justify-between p-12 bg-gradient-to-br from-slate-900 via-slate-800 to-sky-900/30 border-r border-slate-800">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-500/30 flex items-center justify-center">
-            <Shield className="w-6 h-6 text-sky-400" />
-          </div>
+      <div className="hidden lg:flex lg:w-[52%] relative flex-col justify-between p-12 xl:p-16 overflow-hidden border-r border-slate-800/80">
+        <div className="absolute inset-0 grid-bg pointer-events-none" />
+        <div className="absolute -top-40 -left-40 w-[520px] h-[520px] rounded-full bg-sky-500/10 blur-3xl pointer-events-none" />
+        <div className="absolute -bottom-40 right-0 w-[460px] h-[460px] rounded-full bg-indigo-500/10 blur-3xl pointer-events-none" />
+
+        <div className="relative flex items-center gap-3">
+          <BrandMark />
           <div>
-            <h1 className="font-bold text-white text-lg">DeepGuard</h1>
-            <p className="text-xs text-slate-400">
+            <p className="font-bold text-white text-lg leading-none tracking-tight">
+              DeepGuard
+            </p>
+            <p className="text-xs text-slate-400 mt-1">
               AI Financial Forensics Platform
             </p>
           </div>
         </div>
 
-        <div>
-          <h2 className="text-4xl font-bold text-white leading-tight mb-4">
+        <div className="relative max-w-xl">
+          <span className="chip border-sky-500/25 bg-sky-500/10 text-sky-300 mb-5">
+            <i className="w-1.5 h-1.5 rounded-full bg-sky-400" />{" "}
+            Anti-Money-Laundering intelligence
+          </span>
+          <h2 className="text-5xl font-extrabold text-white leading-[1.08] tracking-tight">
             Detect. Explain.
             <br />
-            <span className="shimmer-text">Trace.</span>
+            <span className="shimmer-text">Trace the money.</span>
           </h2>
-          <p className="text-slate-400 text-base leading-relaxed max-w-sm">
-            Multi-model AI fraud detection using Isolation Forest, Deep
-            Autoencoders and XGBoost with SHAP explainability and interactive
-            network graph analysis.
+          <p className="text-slate-400 text-base leading-relaxed mt-5 max-w-md">
+            Upload transaction files and get every payment scored, explained and
+            linked to the accounts behind it — in minutes, not weeks.
           </p>
 
-          <div className="mt-8 grid grid-cols-2 gap-4">
-            {[
-              { label: "AI Models", value: "2" },
-              { label: "Explainability", value: "SHAP" },
-              { label: "Graph Depth", value: "L1–L5" },
-              { label: "Report Format", value: "PDF" },
-            ].map(({ label, value }) => (
+          <div className="mt-10 grid grid-cols-2 gap-3">
+            {FEATURES.map(({ icon: Icon, title, text }, i) => (
               <div
-                key={label}
-                className="bg-slate-800/50 border border-slate-700 rounded-lg p-3"
+                key={title}
+                className="rounded-2xl border border-slate-800 bg-slate-900/50 backdrop-blur p-4 fade-up"
+                style={{ animationDelay: `${i * 70}ms` }}
               >
-                <div className="text-sky-400 font-bold text-lg">{value}</div>
-                <div className="text-slate-400 text-xs mt-0.5">{label}</div>
+                <div className="w-8 h-8 rounded-lg bg-sky-500/10 border border-sky-500/20 flex items-center justify-center mb-3">
+                  <Icon className="w-4 h-4 text-sky-300" />
+                </div>
+                <p className="text-sm font-semibold text-slate-100">{title}</p>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  {text}
+                </p>
               </div>
             ))}
           </div>
         </div>
 
-        <p className="text-slate-600 text-xs">
+        <p className="relative text-slate-600 text-xs">
           Iqra University · CS Batch 2023 · Supervised by Dr. Dure e Jabeen
         </p>
       </div>
 
       {/* Right — Form */}
-      <div className="flex-1 flex items-center justify-center p-8">
-        <div className="w-full max-w-sm">
-          <div className="lg:hidden flex items-center gap-2 mb-8">
-            <Shield className="w-6 h-6 text-sky-400" />
-            <span className="font-bold text-white">DeepGuard</span>
+      <div className="flex-1 flex items-center justify-center p-6 sm:p-10">
+        <div className="w-full max-w-[400px] fade-up">
+          <div className="lg:hidden flex items-center gap-3 mb-10">
+            <BrandMark />
+            <div>
+              <p className="font-bold text-white leading-none">DeepGuard</p>
+              <p className="text-xs text-slate-500 mt-1">
+                AI Financial Forensics
+              </p>
+            </div>
           </div>
 
           {confirmEmail && (
-            <div className="mb-6 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4">
-              <div className="flex items-center gap-2 text-emerald-400 font-semibold text-sm mb-1">
+            <div className="mb-6 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 fade-up">
+              <div className="flex items-center gap-2 text-emerald-300 font-semibold text-sm mb-1">
                 <MailCheck className="w-4 h-4" /> Check your email
               </div>
               <p className="text-xs text-slate-300 leading-relaxed">
@@ -182,44 +234,77 @@ export default function LoginPage() {
             </div>
           )}
 
-          <h2 className="text-2xl font-bold text-white mb-1">
-            {isRegister ? "Create account" : "Sign in"}
-          </h2>
-          <p className="text-slate-400 text-sm mb-7">
+          {/* Sign in / Register switch */}
+          <div className="segmented w-full mb-8" role="tablist">
+            {[
+              { v: false, l: "Sign in" },
+              { v: true, l: "Create account" },
+            ].map((t) => (
+              <button
+                key={t.l}
+                type="button"
+                role="tab"
+                aria-selected={isRegister === t.v}
+                aria-pressed={isRegister === t.v}
+                onClick={() => setIsRegister(t.v)}
+                className="flex-1 !py-2 !text-sm"
+              >
+                {t.l}
+              </button>
+            ))}
+          </div>
+
+          <h1 className="text-3xl font-bold text-white tracking-tight">
+            {isRegister ? "Create your account" : "Welcome back"}
+          </h1>
+          <p className="text-slate-400 text-sm mt-2 mb-8">
             {isRegister
-              ? "Register as a financial auditor"
-              : "Access your forensics dashboard"}
+              ? "Register as a financial auditor to upload and analyse datasets."
+              : "Sign in to your forensics workspace."}
           </p>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-5" noValidate>
             <div>
-              <label className="text-xs text-slate-400 font-medium block mb-1.5">
+              <label htmlFor="email" className="label">
                 Email address
               </label>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="auditor@bank.com"
-                className="input w-full"
-              />
+              <div className="relative">
+                <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
+                <input
+                  id="email"
+                  type="email"
+                  autoComplete="email"
+                  autoFocus
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="auditor@bank.com"
+                  className="input w-full h-11 pl-10"
+                />
+              </div>
             </div>
             <div>
-              <label className="text-xs text-slate-400 font-medium block mb-1.5">
+              <label htmlFor="password" className="label">
                 Password
               </label>
               <div className="relative">
+                <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
                 <input
+                  id="password"
                   type={showPass ? "text" : "password"}
+                  autoComplete={
+                    isRegister ? "new-password" : "current-password"
+                  }
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  onKeyUp={(e) => setCapsOn(e.getModifierState?.("CapsLock"))}
                   placeholder="••••••••"
-                  className="input w-full pr-10"
+                  className="input w-full h-11 pl-10 pr-11"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPass(!showPass)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                  aria-label={showPass ? "Hide password" : "Show password"}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 icon-btn"
                 >
                   {showPass ? (
                     <EyeOff className="w-4 h-4" />
@@ -228,47 +313,68 @@ export default function LoginPage() {
                   )}
                 </button>
               </div>
+              {capsOn && (
+                <p className="text-[11px] text-amber-300 mt-1.5">
+                  Caps Lock is on
+                </p>
+              )}
+              {isRegister && !capsOn && (
+                <p className="text-[11px] text-slate-500 mt-1.5">
+                  At least 6 characters.
+                </p>
+              )}
             </div>
 
             <button
               type="submit"
               disabled={loading}
-              className="btn-primary w-full flex items-center justify-center gap-2"
+              className="btn-primary w-full h-11 group"
             >
-              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-              {isRegister ? "Create Account" : "Sign In"}
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              {loading
+                ? isRegister
+                  ? "Creating account…"
+                  : "Signing in…"
+                : isRegister
+                  ? "Create account"
+                  : "Sign in"}
+              {!loading && (
+                <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+              )}
             </button>
           </form>
 
-          <div className="mt-4 text-center">
+          <p className="mt-6 text-center text-xs text-slate-500">
+            {isRegister ? "Already have an account? " : "New to DeepGuard? "}
             <button
+              type="button"
               onClick={() => setIsRegister(!isRegister)}
-              className="text-xs text-sky-400 hover:text-sky-300 transition-colors"
+              className="text-sky-400 hover:text-sky-300 font-medium transition-colors"
             >
-              {isRegister
-                ? "Already have an account? Sign in"
-                : "Don't have an account? Register"}
+              {isRegister ? "Sign in" : "Create an account"}
             </button>
-          </div>
+          </p>
 
           {/* Demo Buttons (only when VITE_ENABLE_DEMO=true) */}
           {DEMO_ENABLED && (
-            <div className="mt-6 border-t border-slate-700 pt-6">
-              <p className="text-xs text-slate-500 text-center mb-3">
-                Quick demo access
-              </p>
+            <div className="mt-8">
+              <div className="flex items-center gap-3 mb-4">
+                <div className="h-px flex-1 bg-slate-800" />
+                <span className="eyebrow">Quick demo access</span>
+                <div className="h-px flex-1 bg-slate-800" />
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   onClick={() => demoLogin("auditor")}
                   disabled={loading}
-                  className="btn-secondary text-xs py-2"
+                  className="btn-secondary text-xs"
                 >
                   Demo Auditor
                 </button>
                 <button
                   onClick={() => demoLogin("admin")}
                   disabled={loading}
-                  className="btn-secondary text-xs py-2"
+                  className="btn-secondary text-xs"
                 >
                   Demo Admin
                 </button>
@@ -277,6 +383,24 @@ export default function LoginPage() {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function BrandMark() {
+  return (
+    <div className="w-11 h-11 rounded-xl flex items-center justify-center bg-gradient-to-br from-sky-400 to-indigo-500 shadow-lg shadow-sky-500/30">
+      <svg
+        viewBox="0 0 24 24"
+        className="w-6 h-6"
+        fill="none"
+        stroke="white"
+        strokeWidth="2.2"
+        strokeLinejoin="round"
+      >
+        <path d="M12 3l7.5 2.8v5.6c0 4.6-3.2 8.6-7.5 9.9-4.3-1.3-7.5-5.3-7.5-9.9V5.8z" />
+        <path d="M8.8 12.2l2.2 2.2 4.3-4.5" strokeLinecap="round" />
+      </svg>
     </div>
   );
 }

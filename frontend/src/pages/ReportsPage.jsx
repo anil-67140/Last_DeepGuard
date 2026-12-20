@@ -1,11 +1,30 @@
 // ReportsPage.jsx
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
-import { uploadAPI, reportAPI } from "../utils/api";
-import { Download, FileText, Loader2, CheckCircle, Clock } from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
+import { uploadAPI, reportAPI, saveBlob } from "../utils/api";
+import {
+  Download,
+  FileText,
+  Loader2,
+  Clock,
+  Search,
+  ShieldCheck,
+  ArrowRight,
+  FileSearch,
+  X,
+} from "lucide-react";
 import toast from "react-hot-toast";
+import {
+  PageHeader,
+  Notice,
+  EmptyState,
+  MiniStat,
+  Segmented,
+  IntegrityVerdict,
+  timeAgo,
+  nf,
+} from "../components/ui";
 
 export default function ReportsPage() {
   const navigate = useNavigate();
@@ -13,28 +32,50 @@ export default function ReportsPage() {
   const canGenerate = ["admin", "auditor"].includes(role); // FR-17: analysts are view-only
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [offline, setOffline] = useState(false);
   const [generating, setGenerating] = useState({});
+  const [verifying, setVerifying] = useState({});
+  const [verified, setVerified] = useState({}); // jobId -> { evidenceHash, reportGeneratedAt }
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState("newest");
 
-  useEffect(() => {
+  const load = () => {
+    setLoading(true);
     uploadAPI
       .getJobs()
-      .then((r) => setJobs(r.data || []))
-      .catch((err) => setJobs(err?.response ? [] : MOCK_JOBS))
+      .then((r) => {
+        setJobs(r.data || []);
+        setOffline(false);
+      })
+      .catch((err) => {
+        // Sample cards only when the server is unreachable — and say so, instead of silently showing fake jobs.
+        if (err.isNetworkError) {
+          setJobs(MOCK_JOBS);
+          setOffline(true);
+        } else {
+          setJobs([]);
+          toast.error(err.message);
+        }
+      })
       .finally(() => setLoading(false));
-  }, []);
+  };
+  useEffect(load, []);
 
   const downloadReport = async (jobId) => {
     setGenerating((g) => ({ ...g, [jobId]: true }));
     try {
       const res = await reportAPI.generateReport(jobId);
-      const blob = new Blob([res.data], { type: "application/pdf" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `DeepGuard_Report_${jobId}.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
+      saveBlob(
+        new Blob([res.data], { type: "application/pdf" }),
+        `DeepGuard_Report_${jobId}.pdf`,
+      );
       toast.success("PDF report downloaded!");
+      // the report now has an evidence hash — let "Verify" work without a reload
+      setJobs((list) =>
+        list.map((j) =>
+          j.jobId === jobId ? { ...j, reportHash: j.reportHash || true } : j,
+        ),
+      );
     } catch (err) {
       toast.error("Could not generate report: " + err.message);
     } finally {
@@ -42,104 +83,224 @@ export default function ReportsPage() {
     }
   };
 
-  const completedJobs = jobs.filter((j) => j.status === "completed");
+  // FR-11: show the stored evidence hash so it can be compared with the one printed in the PDF.
+  const verify = async (jobId) => {
+    setVerifying((v) => ({ ...v, [jobId]: true }));
+    try {
+      const res = await reportAPI.verifyReport(jobId);
+      setVerified((v) => ({ ...v, [jobId]: res.data }));
+    } catch (err) {
+      toast.error("Verification failed: " + err.message);
+    } finally {
+      setVerifying((v) => ({ ...v, [jobId]: false }));
+    }
+  };
+
+  const completedJobs = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = jobs
+      .filter((j) => j.status === "completed")
+      .filter((j) => !q || (j.originalName || "").toLowerCase().includes(q));
+    const by = {
+      newest: (a, b) => new Date(b.createdAt) - new Date(a.createdAt),
+      risk: (a, b) => (b.criticalCount || 0) - (a.criticalCount || 0),
+      size: (a, b) => (b.totalTransactions || 0) - (a.totalTransactions || 0),
+    };
+    return [...list].sort(by[sort]);
+  }, [jobs, query, sort]);
+  const totalCompleted = jobs.filter((j) => j.status === "completed").length;
 
   return (
-    <div className="p-6 space-y-6">
-      <div>
-        <h1 className="text-xl font-bold text-white">Forensic Reports</h1>
-        <p className="text-slate-400 text-sm mt-1">
-          Generate tamper-proof PDF forensic reports for completed analysis jobs
-        </p>
-      </div>
+    <div className="page">
+      <PageHeader
+        icon={FileText}
+        title="Forensic reports"
+        sub="Download a tamper-evident PDF for any completed analysis. Each report carries a SHA-256 evidence hash you can verify later."
+      />
+
+      {offline && (
+        <Notice
+          tone="warn"
+          action={
+            <button className="btn-ghost !py-1 !px-2 text-xs" onClick={load}>
+              Retry
+            </button>
+          }
+        >
+          Backend unreachable — the cards below are <b>sample data</b>.
+        </Notice>
+      )}
+
+      {totalCompleted > 0 && (
+        <div className="flex items-center gap-3 flex-wrap fade-up">
+          <div className="relative flex-1 min-w-[220px] max-w-sm">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search by file name…"
+              className="input w-full pl-9 h-9 text-xs"
+              aria-label="Search reports"
+            />
+          </div>
+          <Segmented
+            value={sort}
+            onChange={setSort}
+            ariaLabel="Sort reports"
+            options={[
+              { value: "newest", label: "Newest" },
+              { value: "risk", label: "Most critical" },
+              { value: "size", label: "Largest" },
+            ]}
+          />
+          <span className="text-xs text-slate-500 ml-auto">
+            {completedJobs.length} of {totalCompleted} analyses
+          </span>
+        </div>
+      )}
 
       {loading ? (
-        <div className="flex items-center justify-center h-40">
-          <Loader2 className="w-6 h-6 text-sky-400 animate-spin" />
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="skeleton h-52" />
+          ))}
+        </div>
+      ) : totalCompleted === 0 ? (
+        <div className="card-glass">
+          <EmptyState
+            icon={FileText}
+            title="No completed analyses yet"
+            action={
+              canGenerate && (
+                <button onClick={() => navigate("/upload")} className="btn-primary">
+                  Upload a dataset <ArrowRight className="w-4 h-4" />
+                </button>
+              )
+            }
+          >
+            Reports become available as soon as an analysis finishes.
+          </EmptyState>
         </div>
       ) : completedJobs.length === 0 ? (
-        <div className="card text-center py-16">
-          <FileText className="w-12 h-12 text-slate-600 mx-auto mb-3" />
-          <p className="text-slate-400">No completed jobs yet.</p>
-          <button
-            onClick={() => navigate("/upload")}
-            className="btn-primary mt-4 text-sm"
-          >
-            Upload Dataset
-          </button>
+        <div className="card-glass">
+          <EmptyState icon={FileSearch} title="No matches">
+            No analysis file name contains “{query}”.
+          </EmptyState>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {completedJobs.map((job) => (
-            <div
-              key={job.jobId}
-              className="card hover:border-slate-600 transition-colors"
-            >
-              <div className="flex items-start justify-between gap-3 mb-4">
-                <div className="w-10 h-10 rounded-lg bg-sky-500/10 border border-sky-500/20 flex items-center justify-center flex-shrink-0">
-                  <FileText className="w-5 h-5 text-sky-400" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-slate-200 text-sm truncate">
-                    {job.originalName}
-                  </p>
-                  <div className="flex items-center gap-1 mt-0.5">
-                    <Clock className="w-3 h-3 text-slate-500" />
-                    <p className="text-xs text-slate-500">
-                      {formatDistanceToNow(new Date(job.createdAt), {
-                        addSuffix: true,
-                      })}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {completedJobs.map((job, i) => {
+            const rate = job.totalTransactions
+              ? ((job.flaggedCount || 0) / job.totalTransactions) * 100
+              : 0;
+            const v = verified[job.jobId];
+            return (
+              <div
+                key={job.jobId}
+                className="card-glass card-hover flex flex-col fade-up"
+                style={{ animationDelay: `${Math.min(i, 8) * 40}ms` }}
+              >
+                <div className="flex items-start gap-3 mb-4">
+                  <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-500/20 to-indigo-500/20 border border-sky-500/25 flex items-center justify-center flex-shrink-0">
+                    <FileText className="w-5 h-5 text-sky-300" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p
+                      className="font-semibold text-slate-100 text-sm truncate"
+                      title={job.originalName}
+                    >
+                      {job.originalName}
+                    </p>
+                    <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                      <Clock className="w-3 h-3" />
+                      {timeAgo(job.createdAt)}
+                      <span className="text-slate-700">·</span>
+                      {rate.toFixed(2)}% flagged
                     </p>
                   </div>
                 </div>
-                <CheckCircle className="w-4 h-4 text-green-400 flex-shrink-0 mt-1" />
-              </div>
 
-              <div className="grid grid-cols-3 gap-3 mb-4">
-                <div className="text-center bg-slate-700/40 rounded-lg p-2">
-                  <p className="text-sm font-bold text-white">
-                    {(job.totalTransactions || 0).toLocaleString()}
-                  </p>
-                  <p className="text-xs text-slate-400">Total</p>
+                <div className="grid grid-cols-3 gap-2 mb-4">
+                  <MiniStat label="Total" value={nf(job.totalTransactions)} />
+                  <MiniStat
+                    label="Flagged"
+                    value={nf(job.flaggedCount)}
+                    tone="text-amber-300"
+                  />
+                  <MiniStat
+                    label="Critical"
+                    value={nf(job.criticalCount)}
+                    tone="text-red-300"
+                  />
                 </div>
-                <div className="text-center bg-red-500/10 border border-red-500/20 rounded-lg p-2">
-                  <p className="text-sm font-bold text-red-400">
-                    {(job.flaggedCount || 0).toLocaleString()}
-                  </p>
-                  <p className="text-xs text-slate-400">Flagged</p>
-                </div>
-                <div className="text-center bg-amber-500/10 border border-amber-500/20 rounded-lg p-2">
-                  <p className="text-sm font-bold text-amber-400">
-                    {(job.criticalCount || 0).toLocaleString()}
-                  </p>
-                  <p className="text-xs text-slate-400">Critical</p>
-                </div>
-              </div>
 
-              <div className="flex gap-2">
-                <button
-                  onClick={() => navigate(`/analysis/${job.jobId}`)}
-                  className="btn-secondary flex-1 text-xs"
-                >
-                  View Analysis
-                </button>
-                {canGenerate && (
-                  <button
-                    onClick={() => downloadReport(job.jobId)}
-                    disabled={generating[job.jobId]}
-                    className="btn-primary flex-1 text-xs flex items-center justify-center gap-1.5"
-                  >
-                    {generating[job.jobId] ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                    ) : (
-                      <Download className="w-3 h-3" />
-                    )}
-                    PDF Report
-                  </button>
+                {v && (
+                  <div className="mb-4 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3 relative fade-up">
+                    <button
+                      onClick={() =>
+                        setVerified((x) => ({ ...x, [job.jobId]: undefined }))
+                      }
+                      className="absolute top-2 right-2 text-slate-500 hover:text-slate-200"
+                      aria-label="Hide hash"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                    <p className="text-[11px] font-semibold text-emerald-300 flex items-center gap-1.5 mb-1">
+                      <ShieldCheck className="w-3.5 h-3.5" /> Evidence hash
+                      (SHA-256)
+                    </p>
+                    <p className="text-[10px] font-mono text-slate-300 break-all pr-4">
+                      {v.evidenceHash}
+                    </p>
+                    <IntegrityVerdict v={v} />
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      Must match the hash in your PDF's footer.
+                    </p>
+                  </div>
                 )}
+
+                <div className="flex gap-2 mt-auto">
+                  <button
+                    onClick={() => navigate(`/analysis/${job.jobId}`)}
+                    className="btn-secondary flex-1 text-xs !px-3"
+                  >
+                    Open
+                  </button>
+                  <button
+                    onClick={() => verify(job.jobId)}
+                    disabled={!job.reportHash || verifying[job.jobId] || offline}
+                    title={
+                      job.reportHash
+                        ? "Show the evidence hash of the generated report"
+                        : "Generate the PDF first"
+                    }
+                    className="btn-secondary text-xs !px-3"
+                    aria-label="Verify report integrity"
+                  >
+                    {verifying[job.jobId] ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  {canGenerate && (
+                    <button
+                      onClick={() => downloadReport(job.jobId)}
+                      disabled={generating[job.jobId] || offline}
+                      className="btn-primary flex-1 text-xs !px-3"
+                    >
+                      {generating[job.jobId] ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      {generating[job.jobId] ? "Generating…" : "PDF report"}
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

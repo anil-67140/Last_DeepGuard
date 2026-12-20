@@ -29,8 +29,12 @@ import {
   Gauge,
   Layers,
   Briefcase,
+  RefreshCw,
+  Upload as UploadIcon,
+  Brain,
+  GitBranch,
 } from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
+import { Notice, timeAgo } from "../components/ui";
 import ChartTooltip from "../components/viz/ChartTooltip";
 import { LEVEL_COLORS } from "../components/viz/riskBands";
 import { formatDuration, getJobTiming } from "../utils/duration";
@@ -156,10 +160,82 @@ function RiskChip({ level }) {
   );
 }
 
+const greeting = () => {
+  const h = new Date().getHours();
+  return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+};
+
+/** First-run guide: what to do and what happens next. */
+function GettingStarted({ canUpload, onStart }) {
+  const steps = [
+    {
+      icon: UploadIcon,
+      title: "Upload transactions",
+      text: "CSV or Excel in the IBM AML format — up to 100 MB.",
+    },
+    {
+      icon: Brain,
+      title: "AI scores every payment",
+      text: "Autoencoder → XGBoost risk score, plus an anomaly signal and SHAP reasons.",
+    },
+    {
+      icon: GitBranch,
+      title: "Investigate & report",
+      text: "Trace suspicious money through the account graph and export a sealed PDF.",
+    },
+  ];
+  return (
+    <div className="card-glass fade-up overflow-hidden">
+      <div className="absolute -right-20 -top-20 w-72 h-72 rounded-full bg-sky-500/10 blur-3xl pointer-events-none" />
+      <div className="relative flex items-start justify-between gap-6 flex-wrap">
+        <div>
+          <p className="eyebrow">Get started</p>
+          <h2 className="text-lg font-bold text-white mt-1">
+            Run your first analysis in three steps
+          </h2>
+        </div>
+        {canUpload && (
+          <button onClick={onStart} className="btn-primary">
+            <FileUp className="w-4 h-4" /> Upload a dataset
+          </button>
+        )}
+      </div>
+      <ol className="relative grid sm:grid-cols-3 gap-3 mt-5">
+        {steps.map(({ icon: Icon, title, text }, i) => (
+          <li
+            key={title}
+            className="rounded-xl border border-slate-800 bg-slate-900/60 p-4"
+          >
+            <div className="flex items-center gap-2.5 mb-2">
+              <span className="w-7 h-7 rounded-lg bg-sky-500/10 border border-sky-500/20 flex items-center justify-center">
+                <Icon className="w-3.5 h-3.5 text-sky-300" />
+              </span>
+              <span className="text-[11px] font-semibold text-slate-500">
+                STEP {i + 1}
+              </span>
+            </div>
+            <p className="text-sm font-semibold text-slate-100">{title}</p>
+            <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+              {text}
+            </p>
+          </li>
+        ))}
+      </ol>
+      {!canUpload && (
+        <p className="relative text-xs text-slate-500 mt-4">
+          Your account is view-only — ask an auditor or admin to upload a
+          dataset.
+        </p>
+      )}
+    </div>
+  );
+}
+
 /* ───────────────────────── page ───────────────────────── */
 
 export default function DashboardPage() {
-  const { user } = useSelector((s) => s.auth);
+  const { user, role } = useSelector((s) => s.auth);
+  const canUpload = ["admin", "auditor"].includes(role); // FR-17: analysts are view-only
   const navigate = useNavigate();
   const [overview, setOverview] = useState(null);
   const [jobs, setJobs] = useState([]);
@@ -193,6 +269,14 @@ export default function DashboardPage() {
 
   const loadData = async () => {
     setLoading(true);
+    // optional: only used to colour the alerting buckets of the histogram — fetched in parallel, not after
+    dashboardAPI
+      .getPerformance()
+      .then((r) => {
+        if (r.data?.ensembleThreshold != null)
+          setThreshold(r.data.ensembleThreshold);
+      })
+      .catch(() => {});
     try {
       const ovRes = await dashboardAPI.getOverview();
       setOverview(ovRes.data);
@@ -207,18 +291,16 @@ export default function DashboardPage() {
       setOverview(MOCK_OVERVIEW);
       setJobs(MOCK_JOBS);
       setThreshold(0.481);
-      setDemo(e.response?.status === 429 ? "limit" : "offline");
+      setDemo(
+        e.response?.status === 429
+          ? "limit"
+          : e.response
+            ? { error: e.message }
+            : "offline",
+      );
     } finally {
       setLoading(false);
     }
-    // optional: only used to colour the alerting buckets of the histogram
-    dashboardAPI
-      .getPerformance()
-      .then((r) => {
-        if (r.data?.ensembleThreshold != null)
-          setThreshold(r.data.ensembleThreshold);
-      })
-      .catch(() => {});
   };
 
   const totals = overview?.totals || {};
@@ -293,56 +375,78 @@ export default function DashboardPage() {
     : 0;
 
   return (
-    <div className="p-6 space-y-5 max-w-[1500px]">
+    <div className="page">
       {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-3 fade-up">
+      <div className="flex items-end justify-between flex-wrap gap-4 fade-up">
         <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">
-            Welcome back,{" "}
-            <span className="shimmer-text">
+          <p className="eyebrow mb-1.5">
+            {new Date().toLocaleDateString("en-US", {
+              weekday: "long",
+              month: "long",
+              day: "numeric",
+              year: "numeric",
+            })}
+          </p>
+          <h1 className="page-title text-[28px]">
+            {greeting()},{" "}
+            <span className="shimmer-text capitalize">
               {user?.email?.split("@")[0] || "Auditor"}
             </span>
           </h1>
-          <p className="text-slate-400 text-sm mt-0.5">
-            {new Date().toLocaleDateString("en-US", {
-              weekday: "long",
-              year: "numeric",
-              month: "long",
-              day: "numeric",
-            })}
-            <span className="mx-2 text-slate-700">•</span>
-            Here’s what the models found across all analyses done so far.
+          <p className="page-sub">
+            Here’s what the models found across every analysis run so far.
           </p>
         </div>
-        <button
-          onClick={() => navigate("/upload")}
-          className="btn-primary flex items-center gap-2 shadow-lg shadow-sky-500/20"
-        >
-          <FileUp className="w-4 h-4" /> Upload dataset
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={loadData}
+            className="btn-secondary"
+            title="Refresh numbers"
+          >
+            <RefreshCw className="w-4 h-4" /> Refresh
+          </button>
+          {canUpload && (
+            <button onClick={() => navigate("/upload")} className="btn-primary">
+              <FileUp className="w-4 h-4" /> Analyze new file
+            </button>
+          )}
+        </div>
       </div>
 
       {demo && (
-        <div className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300 flex items-center gap-2 fade-up">
-          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-          <span>
-            {demo === "limit"
-              ? "The API rate limit was hit"
-              : "Backend unreachable"}{" "}
-            — these numbers are <b>sample demo data</b>, not your real results.
-          </span>
-        </div>
+        <Notice
+          tone={demo === "offline" ? "warn" : "error"}
+          action={
+            <button
+              onClick={loadData}
+              className="btn-ghost !py-1 !px-2 text-xs"
+            >
+              Retry
+            </button>
+          }
+        >
+          {demo === "limit"
+            ? "The API rate limit was hit"
+            : demo === "offline"
+              ? "Backend unreachable"
+              : `The server returned an error (${demo.error})`}{" "}
+          — these numbers are <b>sample demo data</b>, not your real results.
+        </Notice>
       )}
 
       {!demo && pending > 0 && (
-        <div className="px-4 py-2.5 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs text-sky-300 flex items-center gap-2 fade-up">
-          <Loader2 className="w-4 h-4 flex-shrink-0 animate-spin" />
-          <span>
-            Indexing {pending} earlier analysis{pending === 1 ? "" : "es"} in
-            the background (one-time) — the charts will include{" "}
-            {pending === 1 ? "it" : "them"} in a few seconds.
-          </span>
-        </div>
+        <Notice tone="loading">
+          Indexing {pending} earlier analysis{pending === 1 ? "" : "es"} in the
+          background (one-time) — the charts will include{" "}
+          {pending === 1 ? "it" : "them"} in a few seconds.
+        </Notice>
+      )}
+
+      {!demo && jobs.length === 0 && (
+        <GettingStarted
+          canUpload={canUpload}
+          onStart={() => navigate("/upload")}
+        />
       )}
 
       {/* KPI row */}
@@ -416,7 +520,7 @@ export default function DashboardPage() {
                     <stop offset="100%" stopColor="#b45309" stopOpacity={0.5} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid stroke="#1e293b" vertical={false} />
+                <CartesianGrid stroke="#161c29" vertical={false} />
                 <XAxis
                   dataKey="name"
                   tick={AXIS}
@@ -456,7 +560,7 @@ export default function DashboardPage() {
                   isAnimationActive={false}
                   dot={{
                     r: 4,
-                    fill: "#0f172a",
+                    fill: "#0c111b",
                     stroke: "#ef4444",
                     strokeWidth: 2,
                   }}
@@ -482,7 +586,7 @@ export default function DashboardPage() {
                       data={
                         donutData.length
                           ? donutData
-                          : [{ name: "None", value: 1, color: "#1e293b" }]
+                          : [{ name: "None", value: 1, color: "#161c29" }]
                       }
                       dataKey="value"
                       innerRadius={58}
@@ -494,7 +598,7 @@ export default function DashboardPage() {
                     >
                       {(donutData.length
                         ? donutData
-                        : [{ color: "#1e293b" }]
+                        : [{ color: "#161c29" }]
                       ).map((d, i) => (
                         <Cell key={i} fill={d.color} />
                       ))}
@@ -601,7 +705,7 @@ export default function DashboardPage() {
                   data={hist}
                   margin={{ top: 8, right: 8, left: -8, bottom: 0 }}
                 >
-                  <CartesianGrid stroke="#1e293b" vertical={false} />
+                  <CartesianGrid stroke="#161c29" vertical={false} />
                   <XAxis
                     dataKey="label"
                     tick={{ ...AXIS, fontSize: 10 }}
@@ -708,7 +812,7 @@ export default function DashboardPage() {
                           cy="18"
                           r="15"
                           fill="none"
-                          stroke="#1e293b"
+                          stroke="#161c29"
                           strokeWidth="4"
                         />
                         <circle
@@ -749,10 +853,10 @@ export default function DashboardPage() {
             sub="Every analysis done so far — click a completed one to explore it"
             right={
               <button
-                onClick={() => navigate("/upload")}
-                className="text-xs text-sky-400 hover:text-sky-300"
+                onClick={() => navigate(canUpload ? "/upload" : "/reports")}
+                className="text-xs text-sky-400 hover:text-sky-300 font-medium"
               >
-                View all
+                View all →
               </button>
             }
           />
@@ -779,9 +883,7 @@ export default function DashboardPage() {
                       </p>
                       <p className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5">
                         <Clock className="w-3 h-3" />
-                        {formatDistanceToNow(new Date(job.createdAt), {
-                          addSuffix: true,
-                        })}
+                        {timeAgo(job.createdAt)}
                         {done && (
                           <span className="text-slate-600">
                             · {nf(job.totalTransactions)} tx

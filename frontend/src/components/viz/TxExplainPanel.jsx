@@ -32,13 +32,21 @@ export default function TxExplainPanel({ tx, threshold, onClose, onTrace }) {
   ]
 
   return (
-    <aside className="w-[27rem] max-w-[45vw] flex-shrink-0 border-l border-slate-800 bg-slate-900/95 overflow-y-auto">
-      <div className="sticky top-0 z-10 px-5 py-3 border-b border-slate-800 bg-slate-900/95 backdrop-blur flex items-center justify-between">
+    // On small screens the panel slides over the table (it used to squeeze into 45% of a phone's width);
+    // from lg up it sits beside the table as before.
+    <aside
+      aria-label="Transaction explanation"
+      className="fixed inset-y-0 right-0 z-40 w-full sm:w-[27rem] shadow-2xl shadow-black/60 lg:shadow-none lg:static lg:z-auto lg:max-w-[45vw] flex-shrink-0 border-l border-slate-800 bg-slate-950/95 backdrop-blur-xl overflow-y-auto fade-in"
+    >
+      <div className="sticky top-0 z-10 px-5 py-3 border-b border-slate-800 bg-slate-950/90 backdrop-blur flex items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="eyebrow">Explain this transaction</p>
-          <p className="text-xs font-mono text-slate-200 truncate">{tx.transactionId}</p>
+          <p className="text-sm font-mono text-slate-100 truncate">{tx.transactionId}</p>
         </div>
-        <button onClick={onClose} className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800" aria-label="Close"><X className="w-4 h-4" /></button>
+        <div className="flex items-center gap-2">
+          <span className="hidden lg:flex items-center gap-1 text-[10px] text-slate-500"><span className="kbd">↑</span><span className="kbd">↓</span></span>
+          <button onClick={onClose} className="icon-btn" aria-label="Close"><X className="w-4 h-4" /></button>
+        </div>
       </div>
 
       <div className="p-5 space-y-6">
@@ -92,7 +100,7 @@ export default function TxExplainPanel({ tx, threshold, onClose, onTrace }) {
           </dl>
         </Section>
 
-        <button onClick={onTrace} className="btn-secondary w-full flex items-center justify-center gap-2 text-xs">
+        <button onClick={onTrace} className="btn-primary w-full text-xs">
           <GitBranch className="w-3.5 h-3.5" /> Trace network graph
         </button>
       </div>

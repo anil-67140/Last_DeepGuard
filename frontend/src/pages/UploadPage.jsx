@@ -1,10 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import { useDispatch, useSelector } from "react-redux";
 import { useDropzone } from "react-dropzone";
 import { io } from "socket.io-client";
 import { uploadAPI, adminAPI, supabase } from "../utils/api";
-import { addJob, updateJob } from "../store";
 import toast from "react-hot-toast";
 import {
   Upload,
@@ -17,27 +15,56 @@ import {
   TrendingUp,
   Activity,
   ChevronDown,
+  UploadCloud,
+  Network,
+  Info,
+  ArrowRight,
+  Inbox,
 } from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
+import {
+  PageHeader,
+  Segmented,
+  MiniStat,
+  EmptyState,
+  timeAgo,
+  nf,
+} from "../components/ui";
 import JobTime, { TimeBreakdown, useNow } from "../components/JobTime";
 import { formatDuration, getJobTiming, isActive } from "../utils/duration";
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || "http://localhost:4000";
 
+const STATUS_STYLE = {
+  queued: "text-slate-300 bg-slate-500/10 border-slate-500/25",
+  parsing: "text-sky-300 bg-sky-500/10 border-sky-500/25",
+  analyzing: "text-amber-300 bg-amber-500/10 border-amber-500/25",
+  saving: "text-purple-300 bg-purple-500/10 border-purple-500/25",
+  completed: "text-emerald-300 bg-emerald-500/10 border-emerald-500/25",
+  failed: "text-red-300 bg-red-500/10 border-red-500/25",
+};
+const STATUS_TEXT = {
+  queued: "Queued",
+  parsing: "Reading file",
+  analyzing: "AI scoring",
+  saving: "Saving results",
+  completed: "Completed",
+  failed: "Failed",
+};
+
 function StatusBadge({ status }) {
-  const map = {
-    queued: "text-slate-400 bg-slate-500/10",
-    parsing: "text-sky-400 bg-sky-500/10",
-    analyzing: "text-amber-400 bg-amber-500/10",
-    saving: "text-purple-400 bg-purple-500/10",
-    completed: "text-green-400 bg-green-500/10",
-    failed: "text-red-400 bg-red-500/10",
-  };
+  const running = ["parsing", "analyzing", "saving"].includes(status);
   return (
-    <span
-      className={`text-xs font-semibold px-2.5 py-0.5 rounded-full capitalize ${map[status] || ""}`}
-    >
-      {status}
+    <span className={`chip ${STATUS_STYLE[status] || STATUS_STYLE.queued}`}>
+      {running ? (
+        <Loader2 className="w-3 h-3 animate-spin" />
+      ) : status === "completed" ? (
+        <CheckCircle2 className="w-3 h-3" />
+      ) : status === "failed" ? (
+        <XCircle className="w-3 h-3" />
+      ) : (
+        <Clock className="w-3 h-3" />
+      )}
+      {STATUS_TEXT[status] || status}
     </span>
   );
 }
@@ -50,7 +77,7 @@ function ProgressBar({ value, status }) {
         ? "bg-green-500"
         : "bg-sky-500";
   return (
-    <div className="h-1.5 bg-slate-700 rounded-full overflow-hidden">
+    <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden">
       <div
         className={`h-full ${color} transition-all duration-500 ease-out`}
         style={{ width: `${value}%` }}
@@ -61,8 +88,8 @@ function ProgressBar({ value, status }) {
 
 export default function UploadPage() {
   const navigate = useNavigate();
-  const dispatch = useDispatch();
-  const jobs = useSelector((s) => s.jobs.list);
+  const [jobFilter, setJobFilter] = useState("all");
+  const [jobsLoaded, setJobsLoaded] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [localJobs, setLocalJobs] = useState([]);
@@ -161,6 +188,8 @@ export default function UploadPage() {
       list.filter(isActive).forEach((j) => joinJob(socketRef.current, j.jobId));
     } catch {
       setLocalJobs([]);
+    } finally {
+      setJobsLoaded(true);
     }
   };
 
@@ -229,140 +258,268 @@ export default function UploadPage() {
     },
     multiple: false,
     disabled: uploading,
+    // Files the picker refuses (wrong type, several at once) never reach onDrop — say why instead of doing nothing.
+    onDropRejected: (rejections) => {
+      const code = rejections[0]?.errors?.[0]?.code;
+      toast.error(
+        code === "too-many-files"
+          ? "Please upload one file at a time."
+          : code === "file-invalid-type"
+            ? "That file type isn't supported — use CSV, XLSX or XLS."
+            : rejections[0]?.errors?.[0]?.message ||
+              "That file can't be uploaded.",
+      );
+    },
   });
 
+  const counts = {
+    all: localJobs.length,
+    running: localJobs.filter(isActive).length,
+    completed: localJobs.filter((j) => j.status === "completed").length,
+    failed: localJobs.filter((j) => j.status === "failed").length,
+  };
+  const shownJobs = localJobs.filter((j) =>
+    jobFilter === "all"
+      ? true
+      : jobFilter === "running"
+        ? isActive(j)
+        : j.status === jobFilter,
+  );
+
   return (
-    <div className="p-6 space-y-6 max-w-4xl mx-auto">
-      {/* Header */}
-      <div>
-        <h1 className="text-xl font-bold text-white">
-          Upload Transaction Dataset
-        </h1>
-        <p className="text-slate-400 text-sm mt-1">
-          Upload IBM AML format CSV or Excel files for batch AI analysis
-        </p>
-      </div>
+    <div className="page max-w-6xl">
+      <PageHeader
+        icon={UploadCloud}
+        title="Analyze a dataset"
+        sub="Upload a transaction file — every row is scored by the AI models, explained with SHAP, and ready to investigate in minutes."
+      />
 
-      {/* Drop Zone */}
-      <div
-        {...getRootProps()}
-        className={`relative border-2 border-dashed rounded-2xl p-10 text-center transition-all cursor-pointer
-          ${isDragActive ? "border-sky-400 bg-sky-500/10" : "border-slate-600 hover:border-slate-500 bg-slate-800/40"}
-          ${uploading ? "pointer-events-none opacity-60" : ""}`}
-      >
-        <input {...getInputProps()} />
-
-        {uploading ? (
-          <div className="space-y-4">
-            <Loader2 className="w-12 h-12 text-sky-400 animate-spin mx-auto" />
-            <p className="text-white font-semibold">Uploading file…</p>
-            <div className="max-w-xs mx-auto">
-              <ProgressBar value={uploadProgress} status="analyzing" />
-              <p className="text-xs text-slate-400 mt-1">{uploadProgress}%</p>
-            </div>
-          </div>
-        ) : isDragActive ? (
-          <div className="space-y-3">
-            <Upload className="w-12 h-12 text-sky-400 mx-auto animate-bounce" />
-            <p className="text-sky-400 font-semibold">Drop it here!</p>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <div className="w-16 h-16 rounded-2xl bg-slate-700 border border-slate-600 flex items-center justify-center mx-auto">
-              <FileSpreadsheet className="w-8 h-8 text-slate-400" />
-            </div>
-            <div>
-              <p className="text-white font-semibold">
-                Drag & drop your transaction file
-              </p>
-              <p className="text-slate-400 text-sm mt-1">or click to browse</p>
-            </div>
-            <div className="flex items-center justify-center gap-2 flex-wrap">
-              {["CSV", "XLSX", "XLS"].map((t) => (
-                <span
-                  key={t}
-                  className="text-xs bg-slate-700 border border-slate-600 text-slate-300 px-2.5 py-1 rounded-full"
-                >
-                  {t}
-                </span>
-              ))}
-              <span className="text-xs text-slate-500">· Max 100MB</span>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* GNN option */}
-      <div
-        className={`flex items-center gap-3 mt-4 p-3 rounded-xl border
-        ${gnnAvailable ? "border-purple-800/40 bg-purple-950/20" : "border-slate-700 bg-slate-800/30"}`}
-      >
-        <input
-          type="checkbox"
-          id="useGnn"
-          checked={useGnn && gnnAvailable}
-          disabled={!gnnAvailable || uploading}
-          onChange={(e) => setUseGnn(e.target.checked)}
-          className="w-4 h-4 rounded accent-purple-500 disabled:opacity-40"
-        />
-        <label
-          htmlFor="useGnn"
-          className={`text-sm flex-1 ${gnnAvailable ? "text-slate-200" : "text-slate-500"} ${gnnAvailable && !uploading ? "cursor-pointer" : ""}`}
-        >
-          Also score with the Graph Neural Network
-          <span className="block text-xs text-slate-500 mt-0.5">
-            {gnnAvailable === null
-              ? "Checking availability…"
-              : gnnAvailable
-                ? "Builds a transaction graph from this file and adds a GNN fraud probability per transaction (optional extra, batch network analysis), alongside the Autoencoder / XGBoost / Isolation Forest scores."
-                : gnnReason === "engine_offline"
-                  ? "The AI Engine is offline or unreachable — start it (cd ai-engine, uvicorn main:app --port 8000) and refresh this page."
-                  : "Not installed on the AI Engine — see Admin → AI Models → GNN, or SETUP_GUIDE.md, to enable it."}
-          </span>
-        </label>
-      </div>
-
-      {/* IBM AML Format Hint */}
-      <div className="card bg-sky-950/30 border-sky-800/40">
-        <div className="flex items-start gap-3">
-          <AlertTriangle className="w-4 h-4 text-sky-400 mt-0.5 flex-shrink-0" />
-          <div>
-            <p className="text-xs font-semibold text-sky-300 mb-1">
-              IBM AML Dataset Format
-            </p>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Expected columns:{" "}
-              <span className="text-slate-200 font-mono">
-                Timestamp, From Bank, Account, To Bank, Account.1, Amount
-                Received, Receiving Currency, Amount Paid, Payment Currency,
-                Payment Format, Is Laundering
+      {/* How it works */}
+      <ol className="grid grid-cols-1 sm:grid-cols-3 gap-3 fade-up">
+        {[
+          ["Upload", "CSV / Excel in IBM AML format"],
+          ["AI analysis", "Runs in the background — you can leave this page"],
+          ["Review results", "Open the job to investigate & export"],
+        ].map(([t, d], i) => (
+          <li
+            key={t}
+            className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/50 px-4 py-3"
+          >
+            <span className="w-7 h-7 flex-shrink-0 rounded-full bg-gradient-to-br from-sky-500 to-indigo-500 text-white text-xs font-bold flex items-center justify-center shadow-lg shadow-sky-500/20">
+              {i + 1}
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-slate-100">
+                {t}
               </span>
+              <span className="block text-[11px] text-slate-500 truncate">
+                {d}
+              </span>
+            </span>
+          </li>
+        ))}
+      </ol>
+
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
+        <div className="lg:col-span-3 space-y-4">
+          {/* Drop Zone */}
+          <div
+            {...getRootProps()}
+            className={`group relative overflow-hidden rounded-2xl border-2 border-dashed p-10 sm:p-12 text-center transition-all cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50
+              ${isDragActive ? "border-sky-400 bg-sky-500/10 scale-[1.01]" : "border-slate-700 hover:border-sky-500/50 bg-slate-900/50 hover:bg-slate-900/80"}
+              ${uploading ? "pointer-events-none" : ""}`}
+          >
+            <input {...getInputProps()} />
+            <div className="absolute inset-0 grid-bg opacity-60 pointer-events-none" />
+
+            {uploading ? (
+              <div className="relative space-y-4">
+                <Loader2 className="w-12 h-12 text-sky-400 animate-spin mx-auto" />
+                <p className="text-white font-semibold">Uploading file…</p>
+                <div className="max-w-xs mx-auto">
+                  <ProgressBar value={uploadProgress} status="analyzing" />
+                  <p className="text-xs text-slate-400 mt-1.5 tabular-nums">
+                    {uploadProgress}%
+                  </p>
+                </div>
+              </div>
+            ) : isDragActive ? (
+              <div className="relative space-y-3">
+                <Upload className="w-12 h-12 text-sky-400 mx-auto animate-bounce" />
+                <p className="text-sky-300 font-semibold">
+                  Drop to start the analysis
+                </p>
+              </div>
+            ) : (
+              <div className="relative space-y-4">
+                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-sky-500/20 to-indigo-500/20 border border-sky-500/25 flex items-center justify-center mx-auto transition-transform group-hover:-translate-y-1">
+                  <FileSpreadsheet className="w-8 h-8 text-sky-300" />
+                </div>
+                <div>
+                  <p className="text-white font-semibold text-base">
+                    Drag & drop your transaction file
+                  </p>
+                  <p className="text-slate-400 text-sm mt-1">
+                    or{" "}
+                    <span className="text-sky-400 font-medium">
+                      browse your computer
+                    </span>
+                  </p>
+                </div>
+                <div className="flex items-center justify-center gap-2 flex-wrap">
+                  {["CSV", "XLSX", "XLS"].map((t) => (
+                    <span
+                      key={t}
+                      className="text-[11px] font-semibold bg-slate-800 border border-slate-700 text-slate-300 px-2.5 py-1 rounded-full"
+                    >
+                      {t}
+                    </span>
+                  ))}
+                  <span className="text-xs text-slate-500">· up to 100 MB</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* GNN option */}
+          <label
+            htmlFor="useGnn"
+            className={`flex items-start gap-3 p-4 rounded-2xl border transition-colors
+            ${gnnAvailable ? "border-purple-500/25 bg-purple-500/5 cursor-pointer hover:bg-purple-500/10" : "border-slate-800 bg-slate-900/40"} ${uploading ? "pointer-events-none opacity-60" : ""}`}
+          >
+            <span className="w-9 h-9 flex-shrink-0 rounded-xl bg-purple-500/10 border border-purple-500/25 flex items-center justify-center">
+              <Network className="w-4 h-4 text-purple-300" />
+            </span>
+            <span className="flex-1 min-w-0">
+              <span
+                className={`block text-sm font-semibold ${gnnAvailable ? "text-slate-100" : "text-slate-400"}`}
+              >
+                Also score with the Graph Neural Network
+                <span className="ml-2 chip border-purple-500/25 text-purple-300 bg-purple-500/10 align-middle">
+                  Optional
+                </span>
+              </span>
+              <span className="block text-xs text-slate-500 mt-1 leading-relaxed">
+                {gnnAvailable === null
+                  ? "Checking availability…"
+                  : gnnAvailable
+                    ? "Builds a transaction graph from this file and adds a GNN fraud probability per transaction, alongside the Autoencoder / XGBoost / Isolation Forest scores. Takes longer."
+                    : gnnReason === "engine_offline"
+                      ? "The AI Engine is offline or unreachable — start it (cd ai-engine, uvicorn main:app --port 8000) and refresh this page."
+                      : "Not installed on the AI Engine — see Admin → AI Models → GNN, or SETUP_GUIDE.md, to enable it."}
+              </span>
+            </span>
+            {/* switch */}
+            <span className="relative flex-shrink-0 mt-1">
+              <input
+                type="checkbox"
+                id="useGnn"
+                checked={!!(useGnn && gnnAvailable)}
+                disabled={!gnnAvailable || uploading}
+                onChange={(e) => setUseGnn(e.target.checked)}
+                className="peer sr-only"
+              />
+              <span className="block w-10 h-6 rounded-full bg-slate-700 peer-checked:bg-purple-500 peer-disabled:opacity-40 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-purple-400/60" />
+              <span className="absolute top-1 left-1 w-4 h-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-4" />
+            </span>
+          </label>
+        </div>
+
+        {/* IBM AML Format Hint */}
+        <aside className="lg:col-span-2 card-glass h-fit">
+          <div className="flex items-center gap-2 mb-3">
+            <Info className="w-4 h-4 text-sky-400" />
+            <p className="section-title">Expected file format</p>
+          </div>
+          <p className="text-xs text-slate-400 leading-relaxed mb-3">
+            IBM AML transaction format. Column names must match:
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              "Timestamp",
+              "From Bank",
+              "Account",
+              "To Bank",
+              "Account.1",
+              "Amount Received",
+              "Receiving Currency",
+              "Amount Paid",
+              "Payment Currency",
+              "Payment Format",
+              "Is Laundering",
+            ].map((c) => (
+              <code
+                key={c}
+                className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-slate-300"
+              >
+                {c}
+              </code>
+            ))}
+          </div>
+          <div className="mt-4 pt-4 border-t border-slate-800 space-y-2 text-xs text-slate-500">
+            <p>
+              <span className="text-slate-300 font-medium">Is Laundering</span>{" "}
+              is optional — when present, it is used to measure accuracy.
             </p>
-            <p className="text-xs text-slate-500 mt-1.5">
-              Download from Kaggle:{" "}
-              <span className="text-sky-400">
+            <p>
+              Sample data: Kaggle{" "}
+              <span className="text-sky-400 font-mono text-[11px] break-all">
                 ealtman2019/ibm-transactions-for-anti-money-laundering-aml
               </span>
             </p>
           </div>
-        </div>
+        </aside>
       </div>
 
       {/* Jobs List */}
-      {localJobs.length > 0 && (
-        <div className="card">
-          <h3 className="text-sm font-semibold text-white mb-4">
-            Analysis Jobs
-          </h3>
+      <div className="card-glass">
+        <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+          <div>
+            <h3 className="section-title">Your analyses</h3>
+            <p className="section-sub">
+              Live progress — jobs keep running if you leave this page.
+            </p>
+          </div>
+          {localJobs.length > 0 && (
+            <Segmented
+              value={jobFilter}
+              onChange={setJobFilter}
+              ariaLabel="Filter analyses"
+              options={[
+                { value: "all", label: "All", count: counts.all },
+                { value: "running", label: "Running", count: counts.running },
+                { value: "completed", label: "Done", count: counts.completed },
+                { value: "failed", label: "Failed", count: counts.failed },
+              ]}
+            />
+          )}
+        </div>
+        {!jobsLoaded ? (
           <div className="space-y-3">
-            {localJobs.map((job) => (
+            {[0, 1].map((i) => (
+              <div key={i} className="skeleton h-24" />
+            ))}
+          </div>
+        ) : shownJobs.length === 0 ? (
+          <EmptyState
+            icon={Inbox}
+            title={localJobs.length ? "Nothing here" : "No analyses yet"}
+          >
+            {localJobs.length
+              ? "No analyses match this filter."
+              : "Upload your first file above — it will appear here with live progress."}
+          </EmptyState>
+        ) : (
+          <div className="space-y-3">
+            {shownJobs.map((job) => (
               <div
                 key={job.jobId}
-                className="bg-slate-700/30 rounded-xl p-4 border border-slate-700/60"
+                className={`rounded-2xl p-4 border transition-colors ${job.status === "completed" ? "bg-slate-900/50 border-slate-800 hover:border-slate-700" : job.status === "failed" ? "bg-red-500/[0.03] border-red-500/20" : "bg-sky-500/[0.03] border-sky-500/20"}`}
               >
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-slate-200 truncate">
+                    <p className="text-sm font-semibold text-slate-100 truncate flex items-center gap-2">
+                      <FileSpreadsheet className="w-4 h-4 text-slate-500 flex-shrink-0" />
                       {job.originalName}
                     </p>
                     <div className="flex items-center gap-x-3 gap-y-1 mt-1 flex-wrap">
@@ -370,9 +527,7 @@ export default function UploadPage() {
                       <JobTime job={job} now={now} />
                       <span className="text-xs text-slate-500 flex items-center gap-1">
                         <Clock className="w-3 h-3" />
-                        {formatDistanceToNow(new Date(job.createdAt), {
-                          addSuffix: true,
-                        })}
+                        {timeAgo(job.createdAt)}
                       </span>
                     </div>
                   </div>
@@ -380,41 +535,38 @@ export default function UploadPage() {
                   {job.status === "completed" && (
                     <button
                       onClick={() => navigate(`/analysis/${job.jobId}`)}
-                      className="btn-primary text-xs py-1.5 flex-shrink-0"
+                      className="btn-primary text-xs !py-1.5 flex-shrink-0"
                     >
-                      View Results
+                      View results <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </div>
 
-                <ProgressBar value={job.progress || 0} status={job.status} />
+                {job.status !== "completed" && (
+                  <ProgressBar value={job.progress || 0} status={job.status} />
+                )}
 
                 {job.status === "completed" && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-3">
-                    <div className="text-center">
-                      <p className="text-lg font-bold text-white">
-                        {(job.totalTransactions || 0).toLocaleString()}
-                      </p>
-                      <p className="text-xs text-slate-400">Total</p>
-                    </div>
-                    <div className="text-center">
-                      <p className="text-lg font-bold text-red-400">
-                        {(job.flaggedCount || 0).toLocaleString()}
-                      </p>
-                      <p className="text-xs text-slate-400">Flagged</p>
-                    </div>
-                    <div className="text-center">
-                      <p className="text-lg font-bold text-amber-400">
-                        {(job.criticalCount || 0).toLocaleString()}
-                      </p>
-                      <p className="text-xs text-slate-400">Critical</p>
-                    </div>
-                    <div className="text-center">
-                      <p className="text-lg font-bold text-emerald-300">
-                        {formatDuration(getJobTiming(job).tookMs)}
-                      </p>
-                      <p className="text-xs text-slate-400">Time taken</p>
-                    </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <MiniStat
+                      label="Transactions"
+                      value={nf(job.totalTransactions)}
+                    />
+                    <MiniStat
+                      label="Flagged"
+                      value={nf(job.flaggedCount)}
+                      tone="text-amber-300"
+                    />
+                    <MiniStat
+                      label="Critical"
+                      value={nf(job.criticalCount)}
+                      tone="text-red-300"
+                    />
+                    <MiniStat
+                      label="Time taken"
+                      value={formatDuration(getJobTiming(job).tookMs)}
+                      tone="text-emerald-300"
+                    />
                   </div>
                 )}
 
@@ -445,16 +597,16 @@ export default function UploadPage() {
                 )}
 
                 {job.status === "failed" && (
-                  <p className="text-xs text-red-400 mt-2 flex items-center gap-1">
-                    <XCircle className="w-3 h-3" />
+                  <p className="text-xs text-red-300 mt-3 flex items-start gap-1.5 rounded-lg bg-red-500/10 border border-red-500/20 px-3 py-2">
+                    <XCircle className="w-3.5 h-3.5 mt-px flex-shrink-0" />
                     {job.errorMessage || "Processing failed"}
                   </p>
                 )}
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

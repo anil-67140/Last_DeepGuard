@@ -1,7 +1,19 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
-import { analysisAPI, uploadAPI, reportAPI, dashboardAPI } from "../utils/api";
+import {
+  analysisAPI,
+  uploadAPI,
+  reportAPI,
+  dashboardAPI,
+  saveBlob,
+} from "../utils/api";
+import {
+  Notice,
+  Segmented,
+  EmptyState,
+  IntegrityVerdict,
+} from "../components/ui";
 import TxExplainPanel from "../components/viz/TxExplainPanel";
 import { LEVEL_COLORS } from "../components/viz/riskBands";
 import { TimeBreakdown } from "../components/JobTime";
@@ -26,6 +38,10 @@ import {
   Gauge as GaugeIcon,
   Network,
   Timer,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  SearchX,
 } from "lucide-react";
 
 const RISK_COLORS = {
@@ -89,7 +105,9 @@ export default function AnalysisPage() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState("all");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(""); // applied (debounced) search
+  const [searchInput, setSearchInput] = useState(""); // what is typed
+  const [loadError, setLoadError] = useState(null); // a real server error (not "offline")
   const [loading, setLoading] = useState(true);
   const [selectedTx, setSelectedTx] = useState(null);
   const [showTime, setShowTime] = useState(false); // "where did the time go" panel
@@ -100,6 +118,11 @@ export default function AnalysisPage() {
   const LIMIT = 50;
 
   useEffect(() => {
+    // opening another analysis: forget the previous one's header, selection and errors
+    setJob(null);
+    setSelectedTx(null);
+    setVerifyResult(null);
+    setLoadError(null);
     loadJob();
   }, [jobId]);
   useEffect(() => {
@@ -116,13 +139,33 @@ export default function AnalysisPage() {
     try {
       const res = await uploadAPI.getJobStatus(jobId);
       setJob(res.data);
-    } catch {
-      setJob(MOCK_JOB);
-      setDemoData(true);
+    } catch (err) {
+      // Sample data only when the server can't be reached at all — a real error (404, 403 …) is shown as such.
+      if (err.isNetworkError) {
+        setJob(MOCK_JOB);
+        setDemoData(true);
+      } else {
+        setLoadError(err.message);
+        setJob((j) => j || { originalName: "Analysis not available" });
+      }
     }
   };
 
+  // Typing in the search box waits 350 ms before asking the server, instead of one request per key press.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (searchInput.trim() !== search) {
+        setSearch(searchInput.trim());
+        setPage(1);
+      }
+    }, 350);
+    return () => clearTimeout(t);
+  }, [searchInput]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Only the newest request may update the table — a slow older response used to overwrite newer results.
+  const reqId = useRef(0);
   const loadTransactions = async () => {
+    const id = ++reqId.current;
     setLoading(true);
     try {
       const res = await analysisAPI.getJobTransactions(jobId, {
@@ -131,33 +174,56 @@ export default function AnalysisPage() {
         filter: filter !== "all" ? filter : undefined,
         search: search || undefined,
       });
-      setTransactions(res.data.transactions);
-      setTotal(res.data.total);
-    } catch {
-      setTransactions(MOCK_TRANSACTIONS);
-      setTotal(MOCK_TRANSACTIONS.length);
-      setDemoData(true);
+      if (id !== reqId.current) return;
+      setTransactions(res.data.transactions || []);
+      setTotal(res.data.total || 0);
+    } catch (err) {
+      if (id !== reqId.current) return;
+      if (err.isNetworkError) {
+        setTransactions(MOCK_TRANSACTIONS);
+        setTotal(MOCK_TRANSACTIONS.length);
+        setDemoData(true);
+      } else {
+        setTransactions([]);
+        setTotal(0);
+        setLoadError(err.message);
+      }
     } finally {
-      setLoading(false);
+      if (id === reqId.current) setLoading(false);
     }
   };
 
-  const handleSearch = useCallback((e) => {
-    setSearch(e.target.value);
-    setPage(1);
-  }, []);
+  // Keyboard: ↑ / ↓ move through the rows while the explanation panel is open.
+  useEffect(() => {
+    if (!selectedTx) return;
+    const onKey = (e) => {
+      const el = e.target;
+      if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      const i = transactions.findIndex(
+        (t) => t.transactionId === selectedTx.transactionId,
+      );
+      const next = transactions[i + (e.key === "ArrowDown" ? 1 : -1)];
+      if (next) {
+        e.preventDefault();
+        setSelectedTx(next);
+        document
+          .getElementById(`tx-row-${next.transactionId}`)
+          ?.scrollIntoView({ block: "nearest" });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedTx, transactions]);
 
   const handleDownloadReport = async () => {
     setGeneratingReport(true);
     try {
       const res = await reportAPI.generateReport(jobId);
-      const blob = new Blob([res.data], { type: "application/pdf" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `DeepGuard_Report_${jobId}.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
+      saveBlob(
+        new Blob([res.data], { type: "application/pdf" }),
+        `DeepGuard_Report_${jobId}.pdf`,
+      );
       toast.success("Report downloaded!");
       await loadJob(); // refresh so job.reportHash is populated — enables the Verify button below
     } catch (err) {
@@ -191,15 +257,12 @@ export default function AnalysisPage() {
         format,
         filter !== "all" ? filter : undefined,
       );
-      const blob = new Blob([res.data], {
-        type: format === "csv" ? "text/csv" : "application/json",
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `deepguard_export_${jobId}.${format}`;
-      a.click();
-      URL.revokeObjectURL(url);
+      saveBlob(
+        new Blob([res.data], {
+          type: format === "csv" ? "text/csv" : "application/json",
+        }),
+        `deepguard_export_${jobId}.${format}`,
+      );
       toast.success(`Exported as ${format.toUpperCase()}`);
     } catch (err) {
       toast.error("Export failed: " + err.message);
@@ -216,85 +279,77 @@ export default function AnalysisPage() {
       Low: "badge-low",
     })[level] || "badge-low";
 
-  const j = job || MOCK_JOB;
+  // Until the job has loaded, show placeholders — never the sample job (it used to flash "HI_Small_Trans.csv").
+  const j = job || {};
+  const jobLoading = !job;
+  const pages = Math.max(1, Math.ceil(total / LIMIT));
 
   return (
     <div className="flex h-full">
       {/* ── Main Panel ── */}
       <div className="flex-1 flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="p-5 border-b border-slate-800 flex items-center justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-3">
+        <div className="px-4 sm:px-6 py-4 border-b border-slate-800/80 flex items-center justify-between gap-4 flex-wrap">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => navigate(-1)}
-              className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400"
+              className="icon-btn border border-slate-800"
+              aria-label="Go back"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <div>
-              <h1 className="font-bold text-white text-sm">{j.originalName}</h1>
-              <p className="text-xs text-slate-400">
-                {(j.totalTransactions || 0).toLocaleString()} transactions ·{" "}
-                {j.flaggedCount} flagged
-                {getJobTiming(j).tookMs !== null && (
-                  <>
-                    {" "}
-                    · analysed in{" "}
-                    <span className="text-emerald-300 font-medium">
-                      {formatDuration(getJobTiming(j).tookMs)}
-                    </span>
-                  </>
-                )}
-              </p>
-            </div>
+            {jobLoading ? (
+              <div className="space-y-2">
+                <div className="skeleton h-4 w-56" />
+                <div className="skeleton h-3 w-40" />
+              </div>
+            ) : (
+              <div className="min-w-0">
+                <h1 className="font-bold text-white text-lg tracking-tight truncate">
+                  {j.originalName}
+                </h1>
+                <p className="text-xs text-slate-400 flex items-center gap-2 flex-wrap">
+                  <span>
+                    {(j.totalTransactions || 0).toLocaleString()} transactions
+                  </span>
+                  <span className="text-slate-700">•</span>
+                  <span className="badge-critical">
+                    {(j.criticalCount || 0).toLocaleString()} Critical
+                  </span>
+                  <span className="badge-high">
+                    {Math.max(
+                      0,
+                      (j.flaggedCount || 0) - (j.criticalCount || 0),
+                    ).toLocaleString()}{" "}
+                    High
+                  </span>
+                </p>
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* Summary chips */}
-            <span className="badge-critical">{j.criticalCount} Critical</span>
-            <span className="badge-high">
-              {j.flaggedCount - j.criticalCount} High+
-            </span>
-
-            <button
-              onClick={() => handleExport("csv")}
-              disabled={exporting}
-              className="btn-secondary text-xs flex items-center gap-1.5"
-            >
-              {exporting ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              ) : (
-                <FileDown className="w-3 h-3" />
-              )}
-              CSV
-            </button>
-            <button
-              onClick={() => handleExport("json")}
-              disabled={exporting}
-              className="btn-secondary text-xs flex items-center gap-1.5"
-            >
-              {exporting ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              ) : (
-                <FileDown className="w-3 h-3" />
-              )}
-              JSON
-            </button>
-
-            {canGenerate && (
-              <button
-                onClick={handleDownloadReport}
-                disabled={generatingReport}
-                className="btn-primary text-xs flex items-center gap-1.5"
-              >
-                {generatingReport ? (
-                  <Loader2 className="w-3 h-3 animate-spin" />
-                ) : (
-                  <Download className="w-3 h-3" />
-                )}
-                PDF Report
-              </button>
-            )}
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center rounded-xl border border-slate-700 bg-slate-800/60 p-0.5">
+              <span className="text-[11px] text-slate-500 px-2.5 hidden sm:inline">
+                Export{filter !== "all" ? ` (${filter})` : ""}
+              </span>
+              {["csv", "json"].map((f) => (
+                <button
+                  key={f}
+                  onClick={() => handleExport(f)}
+                  disabled={exporting || demoData}
+                  className="text-xs font-semibold text-slate-200 px-3 py-1.5 rounded-lg hover:bg-slate-700 disabled:opacity-40 flex items-center gap-1.5 uppercase"
+                  title={`Download ${filter !== "all" ? `the ${filter} rows` : "all rows"} as ${f.toUpperCase()}`}
+                >
+                  {exporting ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <FileDown className="w-3 h-3" />
+                  )}
+                  {f}
+                </button>
+              ))}
+            </div>
 
             <button
               onClick={handleVerifyReport}
@@ -304,29 +359,45 @@ export default function AnalysisPage() {
                   ? "Generate a PDF report first"
                   : "Verify this job's evidence integrity hash"
               }
-              className="btn-secondary text-xs flex items-center gap-1.5 disabled:opacity-40"
+              className="btn-secondary text-xs !py-2"
             >
               {verifying ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <ShieldCheck className="w-3 h-3" />
+                <ShieldCheck className="w-3.5 h-3.5" />
               )}
               Verify
             </button>
+
+            {canGenerate && (
+              <button
+                onClick={handleDownloadReport}
+                disabled={generatingReport || demoData}
+                className="btn-primary text-xs !py-2"
+              >
+                {generatingReport ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                {generatingReport ? "Generating…" : "PDF report"}
+              </button>
+            )}
           </div>
         </div>
 
         {/* FR-11 — Evidence integrity verification result */}
         {verifyResult && (
-          <div className="mx-5 mt-3 p-3 rounded-lg bg-sky-950/40 border border-sky-800/50 flex items-start justify-between gap-3">
+          <div className="mx-4 sm:mx-6 mt-4 p-3.5 rounded-xl bg-emerald-500/5 border border-emerald-500/25 flex items-start justify-between gap-3 fade-up">
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-sky-300 mb-1 flex items-center gap-1.5">
+              <p className="text-xs font-semibold text-emerald-300 mb-1 flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5" /> Evidence Integrity —
                 SHA-256
               </p>
               <p className="text-[11px] font-mono text-slate-300 break-all">
                 {verifyResult.evidenceHash}
               </p>
+              <IntegrityVerdict v={verifyResult} />
               <p className="text-[11px] text-slate-500 mt-1">
                 Generated{" "}
                 {new Date(verifyResult.reportGeneratedAt).toLocaleString()} ·
@@ -344,16 +415,35 @@ export default function AnalysisPage() {
         )}
 
         {demoData && (
-          <div className="mx-5 mt-3 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300 flex items-center gap-2">
-            <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
-            Backend unreachable — showing randomly generated sample data, not
-            real analysis results.
-          </div>
+          <Notice tone="warn" className="mx-4 sm:mx-6 mt-4">
+            Backend unreachable — showing randomly generated <b>sample data</b>,
+            not real analysis results.
+          </Notice>
+        )}
+        {loadError && !demoData && (
+          <Notice
+            tone="error"
+            className="mx-4 sm:mx-6 mt-4"
+            action={
+              <button
+                className="btn-ghost !py-1 !px-2 text-xs"
+                onClick={() => {
+                  setLoadError(null);
+                  loadJob();
+                  loadTransactions();
+                }}
+              >
+                Retry
+              </button>
+            }
+          >
+            {loadError}
+          </Notice>
         )}
 
         {/* Job summary */}
         <div
-          className={`px-5 pt-4 grid grid-cols-2 gap-3 md:grid-cols-3 ${selectedTx ? "" : "xl:grid-cols-6"}`}
+          className={`px-4 sm:px-6 pt-4 grid grid-cols-2 gap-3 md:grid-cols-3 ${selectedTx ? "" : "xl:grid-cols-6"} ${jobLoading ? "opacity-40" : ""}`}
         >
           <StatTile
             icon={Activity}
@@ -414,51 +504,91 @@ export default function AnalysisPage() {
         </div>
 
         {showTime && getJobTiming(j).parts && (
-          <div className="px-5 pt-3 fade-up">
+          <div className="px-4 sm:px-6 pt-3 fade-up">
             <TimeBreakdown job={j} />
           </div>
         )}
 
         {/* Filters */}
-        <div className="px-5 py-3 border-b border-slate-800 flex items-center gap-3">
-          <div className="relative flex-1 max-w-sm">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+        <div className="px-4 sm:px-6 py-3 mt-4 border-y border-slate-800/80 flex items-center gap-3 flex-wrap bg-slate-950/30">
+          <div className="relative flex-1 min-w-[200px] max-w-sm">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
             <input
-              value={search}
-              onChange={handleSearch}
-              placeholder="Search transaction ID, account…"
-              className="input w-full pl-8 text-xs h-8"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search transaction ID, account, category…"
+              className="input w-full pl-9 pr-8 text-xs h-9"
+              aria-label="Search transactions"
             />
-          </div>
-          <div className="flex items-center gap-1">
-            {["all", "fraud", "critical", "high"].map((f) => (
+            {searchInput && (
               <button
-                key={f}
-                onClick={() => {
-                  setFilter(f);
-                  setPage(1);
-                }}
-                className={`text-xs px-3 py-1.5 rounded-lg font-medium transition-colors capitalize
-                  ${filter === f ? "bg-sky-500 text-white" : "bg-slate-700 text-slate-300 hover:bg-slate-600"}`}
+                onClick={() => setSearchInput("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200"
+                aria-label="Clear search"
               >
-                {f}
+                <X className="w-3.5 h-3.5" />
               </button>
-            ))}
+            )}
           </div>
-          <span className="text-xs text-slate-400 ml-auto">
-            {total.toLocaleString()} results
+          <Segmented
+            value={filter}
+            ariaLabel="Filter by risk"
+            onChange={(f) => {
+              setFilter(f);
+              setPage(1);
+            }}
+            options={[
+              { value: "all", label: "All" },
+              { value: "fraud", label: "Flagged" },
+              { value: "critical", label: "Critical" },
+              { value: "high", label: "High" },
+            ]}
+          />
+          <span className="text-xs text-slate-400 ml-auto tabular-nums flex items-center gap-2">
+            {loading && (
+              <Loader2 className="w-3 h-3 animate-spin text-sky-400" />
+            )}
+            {total.toLocaleString()} result{total === 1 ? "" : "s"}
           </span>
         </div>
 
         {/* Table — click a row to see WHY it was scored that way */}
         <div className="flex-1 overflow-auto">
-          {loading ? (
-            <div className="flex items-center justify-center h-40">
-              <Loader2 className="w-6 h-6 text-sky-400 animate-spin" />
+          {loading && transactions.length === 0 ? (
+            <div className="p-4 sm:p-6 space-y-2">
+              {Array.from({ length: 8 }, (_, i) => (
+                <div key={i} className="skeleton h-9" />
+              ))}
             </div>
+          ) : transactions.length === 0 ? (
+            <EmptyState
+              icon={SearchX}
+              title="No transactions match"
+              action={
+                (search || filter !== "all") && (
+                  <button
+                    className="btn-secondary text-xs"
+                    onClick={() => {
+                      setSearchInput("");
+                      setSearch("");
+                      setFilter("all");
+                      setPage(1);
+                    }}
+                  >
+                    Clear filters
+                  </button>
+                )
+              }
+            >
+              {search || filter !== "all"
+                ? "Try a different search term or risk filter."
+                : "This analysis has no saved transactions."}
+            </EmptyState>
           ) : (
-            <table className="w-full text-xs">
-              <thead className="bg-slate-800/80 sticky top-0">
+            <table
+              className={`dg-table transition-opacity ${loading ? "opacity-50" : ""}`}
+            >
+              <thead className="sticky top-0 z-10">
                 <tr>
                   {[
                     "Transaction ID",
@@ -473,12 +603,7 @@ export default function AnalysisPage() {
                     "Category",
                     "Action",
                   ].map((h) => (
-                    <th
-                      key={h}
-                      className="text-left px-4 py-3 text-slate-400 font-semibold whitespace-nowrap"
-                    >
-                      {h}
-                    </th>
+                    <th key={h}>{h}</th>
                   ))}
                 </tr>
               </thead>
@@ -486,10 +611,16 @@ export default function AnalysisPage() {
                 {transactions.map((tx) => (
                   <tr
                     key={tx.transactionId}
+                    id={`tx-row-${tx.transactionId}`}
                     onClick={() => setSelectedTx(tx)}
-                    className={`border-b border-slate-800/50 cursor-pointer transition-colors
-                      ${selectedTx?.transactionId === tx.transactionId ? "bg-sky-500/10" : "hover:bg-slate-800/60"}
-                      ${tx.riskLevel === "Critical" ? "border-l-2 border-l-red-500" : ""}`}
+                    tabIndex={0}
+                    onKeyDown={(e) => e.key === "Enter" && setSelectedTx(tx)}
+                    aria-selected={
+                      selectedTx?.transactionId === tx.transactionId
+                    }
+                    className={`cursor-pointer outline-none focus-visible:bg-slate-800/60
+                      ${selectedTx?.transactionId === tx.transactionId ? "bg-sky-500/10 shadow-[inset_2px_0_0_#38bdf8]" : "hover:bg-slate-800/40"}
+                      ${tx.riskLevel === "Critical" && selectedTx?.transactionId !== tx.transactionId ? "shadow-[inset_2px_0_0_#ef4444]" : ""}`}
                   >
                     <td className="px-4 py-2.5 font-mono text-slate-200">
                       {tx.transactionId}
@@ -514,11 +645,11 @@ export default function AnalysisPage() {
                     </td>
                     <td className="px-4 py-2.5">
                       <div className="flex items-center gap-1.5">
-                        <div className="h-1.5 w-16 bg-slate-700 rounded-full overflow-hidden">
+                        <div className="h-1.5 w-16 bg-slate-800 rounded-full overflow-hidden">
                           <div
                             className="h-full rounded-full"
                             style={{
-                              width: `${tx.riskScore}%`,
+                              width: `${Math.min(100, Math.max(0, tx.riskScore || 0))}%`,
                               backgroundColor:
                                 RISK_COLORS[tx.riskLevel] || "#64748b",
                             }}
@@ -550,7 +681,9 @@ export default function AnalysisPage() {
                           e.stopPropagation();
                           navigate(`/graph/${tx.transactionId}?jobId=${jobId}`);
                         }}
-                        className="p-1.5 rounded-lg hover:bg-slate-600 text-slate-400 hover:text-sky-400 transition-colors"
+                        className="icon-btn hover:text-sky-300"
+                        title="Trace this transaction in the account network"
+                        aria-label={`Trace ${tx.transactionId} in the network graph`}
                       >
                         <GitBranch className="w-3.5 h-3.5" />
                       </button>
@@ -563,25 +696,52 @@ export default function AnalysisPage() {
         </div>
 
         {/* Pagination */}
-        <div className="px-5 py-3 border-t border-slate-800 flex items-center justify-between">
-          <span className="text-xs text-slate-400">
-            Showing {Math.min((page - 1) * LIMIT + 1, total)}–
-            {Math.min(page * LIMIT, total)} of {total.toLocaleString()}
+        <div className="px-4 sm:px-6 py-3 border-t border-slate-800/80 flex items-center justify-between gap-3 bg-slate-950/30">
+          <span className="text-xs text-slate-400 tabular-nums">
+            {total > 0
+              ? `Showing ${((page - 1) * LIMIT + 1).toLocaleString()}–${Math.min(page * LIMIT, total).toLocaleString()} of ${total.toLocaleString()}`
+              : "No results"}
+            <span className="hidden md:inline text-slate-600">
+              {" "}
+              · click a row to see why it was flagged
+            </span>
           </span>
-          <div className="flex gap-1">
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => setPage(1)}
+              disabled={page === 1}
+              className="icon-btn"
+              aria-label="First page"
+            >
+              <ChevronsLeft className="w-4 h-4" />
+            </button>
             <button
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               disabled={page === 1}
-              className="btn-secondary text-xs py-1 px-3 disabled:opacity-40"
+              className="icon-btn"
+              aria-label="Previous page"
             >
-              Prev
+              <ChevronLeft className="w-4 h-4" />
             </button>
+            <span className="text-xs text-slate-300 px-2 tabular-nums">
+              Page <b className="text-white">{page}</b> of{" "}
+              {pages.toLocaleString()}
+            </span>
             <button
               onClick={() => setPage((p) => p + 1)}
-              disabled={page * LIMIT >= total}
-              className="btn-secondary text-xs py-1 px-3 disabled:opacity-40"
+              disabled={page >= pages}
+              className="icon-btn"
+              aria-label="Next page"
             >
-              Next
+              <ChevronRight className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setPage(pages)}
+              disabled={page >= pages}
+              className="icon-btn"
+              aria-label="Last page"
+            >
+              <ChevronsRight className="w-4 h-4" />
             </button>
           </div>
         </div>

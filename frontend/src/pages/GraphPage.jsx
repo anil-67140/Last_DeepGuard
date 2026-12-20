@@ -33,7 +33,7 @@ import {
   LOOP_COLOR,
 } from "../utils/graphModel";
 
-const CANVAS = "#0b1220";
+const CANVAS = "#0a0e17";
 const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
 // Visual encoding (also explained in the legend):
@@ -150,7 +150,7 @@ function Segmented({ label, value, options, onChange }) {
     <div
       role="group"
       aria-label={label}
-      className="inline-flex rounded-lg bg-slate-800 p-0.5"
+      className="inline-flex rounded-xl bg-slate-900 border border-slate-800 p-0.5"
     >
       {options.map((o) => (
         <button
@@ -158,8 +158,8 @@ function Segmented({ label, value, options, onChange }) {
           onClick={() => onChange(o.value)}
           aria-pressed={value === o.value}
           title={o.title}
-          className={`px-2.5 py-1 text-xs rounded-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400
-            ${value === o.value ? "bg-sky-500 text-white font-medium" : "text-slate-300 hover:text-white"}`}
+          className={`px-2.5 py-1 text-xs rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400
+            ${value === o.value ? "bg-slate-700 text-white font-medium shadow-sm" : "text-slate-400 hover:text-white"}`}
         >
           {o.label}
         </button>
@@ -530,14 +530,14 @@ export default function GraphPage() {
   }[direction];
 
   return (
-    <div className="flex flex-col h-full bg-slate-900">
-      <header className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-4 flex-wrap">
+    <div className="flex flex-col h-full">
+      <header className="px-4 sm:px-6 py-3 border-b border-slate-800/80 bg-slate-950/40 flex items-center justify-between gap-4 flex-wrap">
         <div className="flex items-center gap-3 min-w-0">
           <IconBtn onClick={() => navigate(-1)} label="Go back">
             <ChevronLeft className="w-4 h-4" />
           </IconBtn>
           <div className="min-w-0">
-            <h1 className="font-semibold text-slate-100 text-sm">
+            <h1 className="font-bold text-white text-base tracking-tight">
               Money trail
             </h1>
             <p className="text-xs text-slate-400 font-mono truncate">
@@ -588,14 +588,14 @@ export default function GraphPage() {
           <button
             onClick={() => setShowAmounts(!amountsOn)}
             aria-pressed={amountsOn}
-            className={`px-2.5 py-1.5 text-xs rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${amountsOn ? "bg-sky-500 text-white font-medium" : "bg-slate-800 text-slate-300 hover:text-white"}`}
+            className={`px-2.5 py-1.5 text-xs rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${amountsOn ? "bg-sky-500/15 text-sky-200 ring-1 ring-sky-500/40 font-medium" : "bg-slate-900 border border-slate-800 text-slate-300 hover:text-white"}`}
           >
             Amounts
           </button>
           <button
             onClick={() => setFlaggedOnly((v) => !v)}
             aria-pressed={flaggedOnly}
-            className={`px-2.5 py-1.5 text-xs rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${flaggedOnly ? "bg-sky-500 text-white font-medium" : "bg-slate-800 text-slate-300 hover:text-white"}`}
+            className={`px-2.5 py-1.5 text-xs rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${flaggedOnly ? "bg-sky-500/15 text-sky-200 ring-1 ring-sky-500/40 font-medium" : "bg-slate-900 border border-slate-800 text-slate-300 hover:text-white"}`}
           >
             Flagged only
           </button>

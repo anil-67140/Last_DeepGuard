@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { dashboardAPI } from "../utils/api";
+import { PageHeader, Notice } from "../components/ui";
 import {
   BarChart,
   Bar,
@@ -23,6 +24,7 @@ import {
   Info,
   Network,
   Target,
+  RefreshCw,
 } from "lucide-react";
 
 /**
@@ -44,15 +46,15 @@ function StatCard({ icon: Icon, label, value, sub, color = "sky" }) {
     amber: "text-amber-400 bg-amber-500/10 border-amber-500/20",
   };
   return (
-    <div className="card flex items-start gap-4">
+    <div className="card-glass flex items-start gap-4 fade-up">
       <div
-        className={`w-10 h-10 rounded-lg border flex items-center justify-center flex-shrink-0 ${colorMap[color]}`}
+        className={`w-10 h-10 rounded-xl border flex items-center justify-center flex-shrink-0 ${colorMap[color]}`}
       >
         <Icon className="w-5 h-5" />
       </div>
-      <div>
-        <p className="text-xs text-slate-400 mb-0.5">{label}</p>
-        <p className="text-2xl font-bold text-white">{value}</p>
+      <div className="min-w-0">
+        <p className="eyebrow mb-1">{label}</p>
+        <p className="text-2xl font-bold text-white tabular-nums truncate">{value}</p>
         {sub && <p className="text-xs text-slate-500 mt-0.5">{sub}</p>}
       </div>
     </div>
@@ -146,8 +148,18 @@ export default function PerformancePage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-full">
-        <Loader2 className="w-8 h-8 text-sky-400 animate-spin" />
+      <div className="page">
+        <div className="skeleton h-12 w-80" />
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="skeleton h-24" />
+          ))}
+        </div>
+        <div className="skeleton h-40" />
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="skeleton h-72" />
+          <div className="skeleton h-72" />
+        </div>
       </div>
     );
   }
@@ -191,23 +203,23 @@ export default function PerformancePage() {
     : "—";
 
   return (
-    <div className="p-6 space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-xl font-bold text-white flex items-center gap-2">
-          <Gauge className="w-5 h-5 text-sky-400" /> Performance Analytics
-        </h1>
-        <p className="text-slate-400 text-sm mt-0.5">
-          Model accuracy and system throughput — FR-12
-        </p>
-      </div>
+    <div className="page">
+      <PageHeader
+        icon={Gauge}
+        title="Model performance"
+        sub="How accurate the detection models are on held-out test data, and how fast the system processes files."
+        actions={
+          <button onClick={load} className="btn-secondary">
+            <RefreshCw className="w-4 h-4" /> Refresh
+          </button>
+        }
+      />
 
       {data?.demoMode && (
-        <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center gap-2 text-xs text-amber-300">
-          <Info className="w-4 h-4 flex-shrink-0" />
+        <Notice tone="warn">
           AI Engine is offline or in demo mode — the figures below are a saved
           snapshot of the last training run, not live data.
-        </div>
+        </Notice>
       )}
 
       {/* System stats */}
@@ -248,7 +260,7 @@ export default function PerformancePage() {
 
       {/* Final model headline */}
       {finalModel && (
-        <div className="card">
+        <div className="card-glass fade-up">
           <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
             <h3 className="text-sm font-semibold text-white">
               Final detector:{" "}
@@ -307,7 +319,7 @@ export default function PerformancePage() {
       )}
 
       {/* Model performance */}
-      <div className="card">
+      <div className="card-glass fade-up">
         <div className="flex items-center justify-between mb-1 flex-wrap gap-2">
           <h3 className="text-sm font-semibold text-white">
             Model Comparison (ROC-AUC vs Average Precision)
@@ -338,7 +350,7 @@ export default function PerformancePage() {
               >
                 <CartesianGrid
                   strokeDasharray="3 3"
-                  stroke="#334155"
+                  stroke="#252d3d"
                   horizontal={false}
                 />
                 <XAxis
@@ -358,8 +370,8 @@ export default function PerformancePage() {
                 />
                 <Tooltip
                   contentStyle={{
-                    background: "#1e293b",
-                    border: "1px solid #334155",
+                    background: "#161c29",
+                    border: "1px solid #252d3d",
                     borderRadius: 8,
                   }}
                 />
@@ -431,7 +443,7 @@ export default function PerformancePage() {
       </div>
 
       {ops.length > 0 && (
-        <div className="card">
+        <div className="card-glass fade-up">
           <h3 className="text-sm font-semibold text-white mb-1">
             Operating points (final model)
           </h3>
@@ -489,7 +501,7 @@ export default function PerformancePage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* SHAP feature importance */}
-        <div className="card">
+        <div className="card-glass fade-up">
           <h3 className="text-sm font-semibold text-white">
             What the model relies on most
           </h3>
@@ -502,7 +514,7 @@ export default function PerformancePage() {
               <BarChart data={shapRows} layout="vertical" margin={{ left: 24 }}>
                 <CartesianGrid
                   strokeDasharray="3 3"
-                  stroke="#334155"
+                  stroke="#252d3d"
                   horizontal={false}
                 />
                 <XAxis
@@ -560,14 +572,14 @@ export default function PerformancePage() {
         </div>
 
         {/* Processing time trend */}
-        <div className="card">
+        <div className="card-glass fade-up">
           <h3 className="text-sm font-semibold text-white mb-4">
             Processing Time — Recent Jobs
           </h3>
           {trend.length > 0 ? (
             <ResponsiveContainer width="100%" height={240}>
               <LineChart data={trend}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+                <CartesianGrid strokeDasharray="3 3" stroke="#252d3d" />
                 <XAxis
                   dataKey="name"
                   tick={{ fill: "#64748b", fontSize: 11 }}
@@ -582,8 +594,8 @@ export default function PerformancePage() {
                 />
                 <Tooltip
                   contentStyle={{
-                    background: "#1e293b",
-                    border: "1px solid #334155",
+                    background: "#161c29",
+                    border: "1px solid #252d3d",
                     borderRadius: 8,
                   }}
                 />
@@ -606,7 +618,7 @@ export default function PerformancePage() {
       </div>
 
       {data?.gnnAvailable && data?.gnnPerformance && (
-        <div className="card">
+        <div className="card-glass fade-up">
           <h3 className="text-sm font-semibold text-white mb-3 flex items-center gap-2">
             <Network className="w-4 h-4 text-violet-400" /> GNN Model (optional
             extra — batch network analysis)

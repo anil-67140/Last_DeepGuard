@@ -24,13 +24,48 @@ api.interceptors.request.use(async (config) => {
   return config;
 });
 
+// Turn any failure into an Error with a readable message, but KEEP `response` and `status` on it: pages use
+// `err.response` to tell "server said no" (show the real error) apart from "server unreachable" (offline / demo).
+// Before, the response was thrown away here, so every check like `e.response?.status === 429` was always false.
 api.interceptors.response.use(
   (res) => res,
-  (err) => {
-    const msg = err.response?.data?.error || err.message || "Network error";
-    return Promise.reject(new Error(msg));
+  async (err) => {
+    let serverMsg = err.response?.data?.error;
+    // Downloads use responseType "blob", so a JSON error body arrives as a Blob — read it to get the real message.
+    const data = err.response?.data;
+    if (!serverMsg && typeof Blob !== "undefined" && data instanceof Blob) {
+      try {
+        serverMsg = JSON.parse(await data.text())?.error;
+      } catch {
+        /* not JSON */
+      }
+    }
+    let msg = serverMsg;
+    if (!msg) {
+      if (err.code === "ECONNABORTED") msg = "The request timed out — the server is busy, please try again.";
+      else if (!err.response) msg = "Cannot reach the DeepGuard server. Check that the backend is running.";
+      else msg = err.message || "Request failed";
+    }
+    const e = new Error(msg);
+    e.response = err.response;
+    e.status = err.response?.status;
+    e.isNetworkError = !err.response;
+    return Promise.reject(e);
   },
 );
+
+/** Save a Blob as a file. The object URL is released a moment later — revoking it straight after click()
+ *  cancels the download in some browsers (Firefox / Safari). */
+export function saveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
 
 // Fetch the user's real role (stored in the Supabase `profiles` table, read by the backend).
 // Takes the access token explicitly and uses plain axios on purpose: it is called from inside
