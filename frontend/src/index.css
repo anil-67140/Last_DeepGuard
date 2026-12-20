@@ -76,12 +76,7 @@
     @apply inline-flex items-center justify-center gap-2 font-semibold px-4 py-2 rounded-xl text-sm transition-all duration-150 select-none disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98];
   }
   .btn-primary {
-    @apply btn text-white shadow-lg shadow-sky-500/20;
-    background: linear-gradient(135deg, #0ea5e9 0%, #6366f1 100%);
-  }
-  .btn-primary:not(:disabled):hover {
-    filter: brightness(1.1);
-    @apply shadow-sky-500/30;
+    @apply btn text-white bg-sky-600 hover:bg-sky-500 shadow-sm shadow-black/30;
   }
   .btn-secondary {
     @apply btn bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 hover:border-slate-600 font-medium;
@@ -291,4 +286,41 @@
 .grow-left {
   transform-origin: right center;
   animation: growX 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* ═════════ Login (light theme) ═════════ */
+.login-light {
+  color-scheme: light;
+}
+.login-light ::selection {
+  background: rgba(11, 37, 69, 0.15);
+  color: #101828;
+}
+.font-serif-display {
+  font-family: "Source Serif 4", Georgia, "Times New Roman", serif;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.light-input {
+  width: 100%;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid #d0d5dd;
+  background: #fff;
+  color: #101828;
+  font-size: 15px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.light-input::placeholder {
+  color: #98a2b3;
+}
+.light-input:hover {
+  border-color: #98a2b3;
+}
+.light-input:focus {
+  outline: none;
+  border-color: #0b2545;
+  box-shadow: 0 0 0 4px rgba(11, 37, 69, 0.12);
 }

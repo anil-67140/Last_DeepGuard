@@ -305,7 +305,7 @@ export default function UploadPage() {
             key={t}
             className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/50 px-4 py-3"
           >
-            <span className="w-7 h-7 flex-shrink-0 rounded-full bg-gradient-to-br from-sky-500 to-indigo-500 text-white text-xs font-bold flex items-center justify-center shadow-lg shadow-sky-500/20">
+            <span className="w-7 h-7 flex-shrink-0 rounded-full bg-slate-800 border border-slate-700 text-sky-300 text-xs font-bold flex items-center justify-center">
               {i + 1}
             </span>
             <span className="min-w-0">
@@ -352,7 +352,7 @@ export default function UploadPage() {
               </div>
             ) : (
               <div className="relative space-y-4">
-                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-sky-500/20 to-indigo-500/20 border border-sky-500/25 flex items-center justify-center mx-auto transition-transform group-hover:-translate-y-1">
+                <div className="w-16 h-16 rounded-2xl bg-slate-800/80 border border-slate-700 flex items-center justify-center mx-auto transition-transform group-hover:-translate-y-1">
                   <FileSpreadsheet className="w-8 h-8 text-sky-300" />
                 </div>
                 <div>

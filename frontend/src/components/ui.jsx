@@ -14,7 +14,7 @@ export function PageHeader({ icon: Icon, title, sub, actions, eyebrow }) {
     <div className="flex items-start justify-between gap-4 flex-wrap fade-up">
       <div className="flex items-start gap-3.5 min-w-0">
         {Icon && (
-          <div className="hidden sm:flex w-11 h-11 flex-shrink-0 rounded-2xl items-center justify-center bg-gradient-to-br from-sky-500/20 to-indigo-500/20 border border-sky-500/20 shadow-lg shadow-sky-500/5">
+          <div className="hidden sm:flex w-11 h-11 flex-shrink-0 rounded-2xl items-center justify-center bg-slate-800/80 border border-slate-700">
             <Icon className="w-5 h-5 text-sky-300" />
           </div>
         )}
@@ -159,7 +159,7 @@ export function PageLoader({ full = false }) {
       aria-live="polite"
     >
       <div className="flex flex-col items-center gap-3">
-        <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-400 to-indigo-500 animate-pulse shadow-lg shadow-sky-500/30" />
+        <span className="w-9 h-9 rounded-xl bg-[#13315c] border border-white/10 animate-pulse" />
         <span className="text-xs text-slate-500">Loading…</span>
       </div>
     </div>

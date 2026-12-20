@@ -96,7 +96,7 @@ function NavItem({ to, icon: Icon, label, hint, collapsed }) {
 function Logo({ small = false }) {
   return (
     <div
-      className={`${small ? "w-8 h-8 rounded-lg" : "w-9 h-9 rounded-xl"} flex-shrink-0 flex items-center justify-center bg-gradient-to-br from-sky-400 to-indigo-500 shadow-lg shadow-sky-500/25`}
+      className={`${small ? "w-8 h-8 rounded-lg" : "w-9 h-9 rounded-xl"} flex-shrink-0 flex items-center justify-center bg-[#13315c] border border-white/10`}
     >
       <svg viewBox="0 0 24 24" className={small ? "w-4 h-4" : "w-5 h-5"} fill="none" stroke="white" strokeWidth="2.2" strokeLinejoin="round">
         <path d="M12 3l7.5 2.8v5.6c0 4.6-3.2 8.6-7.5 9.9-4.3-1.3-7.5-5.3-7.5-9.9V5.8z" />

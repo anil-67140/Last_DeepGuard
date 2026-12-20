@@ -389,7 +389,7 @@ export default function DashboardPage() {
           </p>
           <h1 className="page-title text-[28px]">
             {greeting()},{" "}
-            <span className="shimmer-text capitalize">
+            <span className="text-sky-300 capitalize">
               {user?.email?.split("@")[0] || "Auditor"}
             </span>
           </h1>
