@@ -210,9 +210,27 @@ html.light {
   .kbd {
     @apply inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1 rounded border border-slate-600 bg-slate-800 text-[10px] font-semibold text-slate-400 font-sans;
   }
+  /* Loading placeholder: a calm light sweep across the shape of the content that is coming */
   .skeleton {
-    @apply rounded-lg bg-slate-800;
-    animation: pulse-soft 1.4s ease-in-out infinite;
+    @apply relative overflow-hidden rounded-lg bg-slate-800;
+  }
+  .skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgb(var(--c-slate-700) / 0.55),
+      transparent
+    );
+    animation: sweep 1.5s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton::after {
+      animation: none;
+    }
   }
 
   /* Data table */
@@ -237,6 +255,11 @@ html.light {
   border-radius: 12px;
 }
 
+@keyframes sweep {
+  to {
+    transform: translateX(100%);
+  }
+}
 @keyframes pulse-soft {
   50% {
     opacity: 0.55;

@@ -159,6 +159,7 @@ export const adminAPI = {
   // FR-20: Data Backup & Recovery
   getBackups: () => api.get("/admin/backups"),
   runBackup: () => api.post("/admin/backups/run"),
+  getBackupStatus: () => api.get("/admin/backups/status"),
   restoreBackup: (name) =>
     api.post(`/admin/backups/${encodeURIComponent(name)}/restore`),
   deleteBackup: (name) =>

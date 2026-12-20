@@ -41,3 +41,13 @@ logs/*
 Thumbs.db
 .vscode/
 .idea/
+
+# Local env overrides (Vite)
+.env.local
+.env.*.local
+**/.env.local
+
+# Runtime data (backups contain real transaction data; Redis snapshot)
+backend-node/backups/*.ndjson.gz
+backend-node/backups/*.meta.json
+dump.rdb

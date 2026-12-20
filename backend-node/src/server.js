@@ -38,6 +38,7 @@ const {
 const { backfillMissingSummaries } = require("./services/jobSummary.service");
 const Job = require("./models/Job.model");
 const Transaction = require("./models/Transaction.model");
+const AuditLog = require("./models/AuditLog.model");
 
 const { errorHandler } = require("./middleware/error.middleware");
 
@@ -141,7 +142,7 @@ app.use(errorHandler);
 
 // ── FR-20: Backup service, shared by admin.routes.js and the daily scheduler ──
 const backupService = createBackupService({
-  models: { jobs: Job, transactions: Transaction },
+  models: { jobs: Job, transactions: Transaction, auditLogs: AuditLog },
   dir: process.env.BACKUP_DIR || path.join(__dirname, "../backups"),
   retentionDays: parseInt(process.env.BACKUP_RETENTION_DAYS || "30", 10),
 });

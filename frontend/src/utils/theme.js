@@ -40,6 +40,15 @@ export function setThemePref(pref) {
   apply(pref);
 }
 
+if (typeof window !== "undefined") {
+  // the page and the stored choice must agree from the very first render
+  apply(getThemePref());
+  // a choice made in another tab applies here too
+  window.addEventListener("storage", (e) => {
+    if (e.key === KEY || e.key === null) apply(getThemePref());
+  });
+}
+
 // follow the OS setting live when the user chose "system"
 if (typeof window !== "undefined" && window.matchMedia) {
   window

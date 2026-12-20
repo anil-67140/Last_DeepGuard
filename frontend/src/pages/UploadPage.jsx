@@ -29,6 +29,7 @@ import {
   EmptyState,
   timeAgo,
   nf,
+  SkeletonLine,
 } from "../components/ui";
 import JobTime, { TimeBreakdown, useNow } from "../components/JobTime";
 import { formatDuration, getJobTiming, isActive } from "../utils/duration";
@@ -496,7 +497,18 @@ export default function UploadPage() {
         {!jobsLoaded ? (
           <div className="space-y-3">
             {[0, 1].map((i) => (
-              <div key={i} className="skeleton h-24" />
+              <div key={i} className="p-4 rounded-xl border border-slate-700" aria-hidden="true">
+                <div className="flex items-center justify-between">
+                  <SkeletonLine w="w-48" h="h-3.5" />
+                  <SkeletonLine w="w-24" h="h-7" />
+                </div>
+                <SkeletonLine w="w-64 max-w-full" h="h-2.5" className="mt-2.5" />
+                <div className="grid grid-cols-4 gap-2 mt-4">
+                  {[0, 1, 2, 3].map((k) => (
+                    <SkeletonLine key={k} h="h-11" />
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         ) : shownJobs.length === 0 ? (

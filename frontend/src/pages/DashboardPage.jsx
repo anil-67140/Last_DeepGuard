@@ -40,7 +40,22 @@ import {
   IconIntake,
   IconTrail,
 } from "../components/icons";
-import { Notice, timeAgo } from "../components/ui";
+import {
+  Notice,
+  timeAgo,
+  SkeletonLine,
+  SkeletonStats,
+  SkeletonChart,
+  SkeletonList,
+} from "../components/ui";
+import {
+  buildFindings,
+  KeyFindings,
+  DetectionFunnel,
+  PaymentRisk,
+  HourStrip,
+  AccountsToInvestigate,
+} from "../components/FraudInsights";
 import ChartTooltip from "../components/viz/ChartTooltip";
 import { LEVEL_COLORS } from "../components/viz/riskBands";
 import { formatDuration, getJobTiming } from "../utils/duration";
@@ -48,6 +63,13 @@ import { breakdownText } from "../components/JobTime";
 
 const AXIS = { fill: "var(--chart-axis)", fontSize: 11 };
 const nf = (n) => Number(n || 0).toLocaleString();
+const money = (n) => {
+  const v = Number(n || 0);
+  if (v >= 1e9) return `$${(v / 1e9).toFixed(2)}B`;
+  if (v >= 1e6) return `$${(v / 1e6).toFixed(2)}M`;
+  if (v >= 1e3) return `$${(v / 1e3).toFixed(1)}K`;
+  return `$${v.toFixed(0)}`;
+};
 const short = (s, n = 14) =>
   s && s.length > n ? s.slice(0, n - 1) + "…" : s || "";
 
@@ -120,20 +142,20 @@ function Empty({ children, h = "h-48" }) {
 
 function Skeleton() {
   return (
-    <div className="p-6 space-y-6">
-      <div className="skeleton h-10 w-72" />
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="skeleton h-36" />
-        ))}
+    <div className="page" role="status" aria-label="Loading dashboard">
+      <div>
+        <SkeletonLine w="w-40" h="h-2.5" />
+        <SkeletonLine w="w-72 max-w-full" h="h-8" className="mt-3" />
+        <SkeletonLine w="w-96 max-w-full" className="mt-3" />
+      </div>
+      <SkeletonStats n={5} className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4" />
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <SkeletonList rows={4} />
+        <SkeletonChart h={170} />
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="skeleton h-72 lg:col-span-2" />
-        <div className="skeleton h-72" />
-      </div>
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="skeleton h-64" />
-        <div className="skeleton h-64" />
+        <SkeletonChart className="lg:col-span-2" />
+        <SkeletonChart />
       </div>
     </div>
   );
@@ -348,6 +370,9 @@ export default function DashboardPage() {
     return s >= t ? "#ef4444" : s + 10 > t ? "#f59e0b" : "#38bdf8";
   };
 
+  const insights = overview?.insights || null;
+  const findings = buildFindings({ totals, byLevel, insights });
+
   if (loading) return <Skeleton />;
 
   const jobCount = totals.jobCount ?? jobs.length; // all-time number of analyses
@@ -474,16 +499,55 @@ export default function DashboardPage() {
           sub="All time"
           spark={spark("totalTransactions")}
         />
-        <KpiCard
-          icon={IconMeter}
-          label="Avg risk score"
-          color="#64748b"
-          value={avgRisk.toFixed(1)}
-          delay={200}
-          sub="mean of recent jobs · 0–100"
-          spark={spark("averageRiskScore")}
-        />
+        {insights?.flaggedAmount ? (
+          <KpiCard
+            icon={IconMeter}
+            label="Money in flagged transfers"
+            color="#64748b"
+            value={money(insights.flaggedAmount)}
+            delay={200}
+            sub={`avg risk score ${avgRisk.toFixed(1)} / 100`}
+            spark={spark("averageRiskScore")}
+          />
+        ) : (
+          <KpiCard
+            icon={IconMeter}
+            label="Avg risk score"
+            color="#64748b"
+            value={avgRisk.toFixed(1)}
+            delay={200}
+            sub="mean of recent jobs · 0–100"
+            spark={spark("averageRiskScore")}
+          />
+        )}
       </div>
+
+      {/* What was found: plain words first, then where / when / who */}
+      {allTx > 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {findings.length > 0 && <KeyFindings findings={findings} />}
+          <DetectionFunnel
+            total={totals.totalTransactions || allTx}
+            byLevel={byLevel}
+            flagged={totals.totalFlagged || 0}
+          />
+        </div>
+      )}
+      {insights && (
+        <>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <PaymentRisk
+              byFormat={insights.byFormat}
+              avgRate={
+                (totals.totalFlagged || 0) /
+                Math.max(totals.totalTransactions || 0, 1)
+              }
+            />
+            <HourStrip byHour={insights.byHour} />
+          </div>
+          <AccountsToInvestigate accounts={insights.topAccounts} />
+        </>
+      )}
 
       {/* Trend + donut */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -992,6 +1056,51 @@ const MOCK_OVERVIEW = {
     { _id: 80, count: 260 },
     { _id: 90, count: 130 },
   ],
+  insights: {
+    jobs: 3,
+    flaggedAmount: 48250000,
+    byFormat: [
+      { format: "Bitcoin", total: 3100, flagged: 410, rate: 0.1323 },
+      { format: "ACH", total: 21000, flagged: 1460, rate: 0.0695 },
+      { format: "Cash", total: 18000, flagged: 610, rate: 0.0339 },
+      { format: "Wire", total: 20100, flagged: 520, rate: 0.0259 },
+      { format: "Cheque", total: 30200, flagged: 512, rate: 0.017 },
+      { format: "Credit Card", total: 27000, flagged: 300, rate: 0.0111 },
+      { format: "Reinvestment", total: 6030, flagged: 30, rate: 0.005 },
+    ],
+    byHour: [
+      { hour: 0, total: 5200, flagged: 180 },
+      { hour: 1, total: 5200, flagged: 196 },
+      { hour: 2, total: 5200, flagged: 200 },
+      { hour: 3, total: 5200, flagged: 190 },
+      { hour: 4, total: 5200, flagged: 160 },
+      { hour: 5, total: 5200, flagged: 120 },
+      { hour: 6, total: 5200, flagged: 90 },
+      { hour: 7, total: 5200, flagged: 70 },
+      { hour: 8, total: 5200, flagged: 62 },
+      { hour: 9, total: 5200, flagged: 60 },
+      { hour: 10, total: 5200, flagged: 60 },
+      { hour: 11, total: 5200, flagged: 61 },
+      { hour: 12, total: 5200, flagged: 60 },
+      { hour: 13, total: 5200, flagged: 60 },
+      { hour: 14, total: 5200, flagged: 61 },
+      { hour: 15, total: 5200, flagged: 60 },
+      { hour: 16, total: 5200, flagged: 60 },
+      { hour: 17, total: 5200, flagged: 62 },
+      { hour: 18, total: 5200, flagged: 64 },
+      { hour: 19, total: 5200, flagged: 68 },
+      { hour: 20, total: 5200, flagged: 76 },
+      { hour: 21, total: 5200, flagged: 92 },
+      { hour: 22, total: 5200, flagged: 120 },
+      { hour: 23, total: 5200, flagged: 152 }
+    ],
+    topAccounts: [
+      { account: "8001A2C40", flagged: 41, amount: 2310000, maxScore: 96.4 },
+      { account: "80E1F4410", flagged: 33, amount: 1820000, maxScore: 91.2 },
+      { account: "8009D4F20", flagged: 27, amount: 940000, maxScore: 88.2 },
+      { account: "800A61B90", flagged: 19, amount: 512000, maxScore: 82.1 },
+    ],
+  },
 };
 const MOCK_JOBS = [
   {

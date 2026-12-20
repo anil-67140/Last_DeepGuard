@@ -1,7 +1,13 @@
 import React, { useState, useEffect } from "react";
 import { adminAPI, saveBlob } from "../utils/api";
 import { useSearchParams } from "react-router-dom";
-import { PageHeader } from "../components/ui";
+import {
+  PageHeader,
+  Notice,
+  SkeletonStats,
+  SkeletonTable,
+  SkeletonLine,
+} from "../components/ui";
 import toast from "react-hot-toast";
 import {
   Users,
@@ -148,8 +154,9 @@ function OverviewTab() {
 
   if (loading)
     return (
-      <div className="flex items-center justify-center h-40">
-        <Loader2 className="w-7 h-7 text-sky-400 animate-spin" />
+      <div className="space-y-4">
+        <SkeletonStats n={3} className="grid grid-cols-1 sm:grid-cols-3 gap-4" />
+        <SkeletonTable rows={5} cols={7} />
       </div>
     );
 
@@ -364,12 +371,7 @@ function UsersTab() {
     }
   };
 
-  if (loading)
-    return (
-      <div className="flex items-center justify-center h-40">
-        <Loader2 className="w-7 h-7 text-sky-400 animate-spin" />
-      </div>
-    );
+  if (loading) return <SkeletonTable rows={5} cols={5} />;
 
   return (
     <div className="space-y-4">
@@ -665,8 +667,9 @@ function ModelsTab() {
 
   if (loading)
     return (
-      <div className="flex items-center justify-center h-40">
-        <Loader2 className="w-7 h-7 text-sky-400 animate-spin" />
+      <div className="space-y-4">
+        <SkeletonStats n={3} className="grid grid-cols-1 sm:grid-cols-3 gap-4" />
+        <SkeletonTable rows={4} cols={4} />
       </div>
     );
 
@@ -900,17 +903,31 @@ function ModelsTab() {
 // ─────────────────────────────────────────────
 // FR-18: Bulk Processing Queue
 // ─────────────────────────────────────────────
+const fmtBytes = (b) => {
+  const n = Number(b || 0);
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`;
+  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${n} B`;
+};
+const STAGE = {
+  queued: "Waiting in line",
+  parsing: "Reading the file",
+  analyzing: "Scoring with the AI models",
+  completed: "Done",
+  failed: "Failed",
+};
+
 function QueueTab() {
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(null);
 
-  // Live-ish view without a websocket. This used to poll every 4 s (15 requests a minute, even from a background tab),
-  // which on its own used up the old 200-requests-per-15-minutes API limit. Now: every 8 s, only while the tab is
-  // visible, never two requests at once, and it backs off (up to 60 s) when the backend is struggling.
+  // Polls every 3 s while something is running (8 s when idle), only while the tab is visible, never two requests at
+  // once, and backs off (up to 60 s) when the backend is struggling.
   useEffect(() => {
     let alive = true,
       inFlight = false,
-      delay = 8000,
+      delay = 3000,
       timer;
     const schedule = () => {
       if (alive) timer = setTimeout(tick, delay);
@@ -923,7 +940,7 @@ function QueueTab() {
         if (alive) {
           setStatus(r.data);
           setError(null);
-          delay = 8000;
+          delay = (r.data?.jobs || []).length ? 3000 : 8000;
         }
       } catch (e) {
         if (alive)
@@ -953,73 +970,132 @@ function QueueTab() {
     };
   }, []);
 
-  if (error)
-    return (
-      <div className="card-glass">
-        <p className="text-xs text-amber-300">
-          Could not reach the backend: {error}
-        </p>
-      </div>
-    );
+  if (!status && error) return <Notice tone="warn">Could not reach the backend: {error}</Notice>;
   if (!status)
     return (
-      <div className="flex items-center justify-center h-40">
-        <Loader2 className="w-7 h-7 text-sky-400 animate-spin" />
+      <div className="space-y-4">
+        <SkeletonStats n={4} />
+        <SkeletonTable rows={3} cols={4} />
       </div>
     );
 
+  const jobs = status.jobs || [];
+  const recent = status.recent || [];
+  const allTime = status.allTime || {};
   const cards = [
-    { label: "Waiting", value: status.waiting, color: "amber" },
-    { label: "Active", value: status.active, color: "sky" },
-    { label: "Completed", value: status.completed, color: "green" },
-    { label: "Failed", value: status.failed, color: "red" },
+    { label: "Running now", value: status.active, tone: "text-sky-300", note: `up to ${status.concurrency} at once` },
+    { label: "Waiting", value: status.waiting, tone: "text-amber-300", note: "start automatically" },
+    { label: "Completed", value: allTime.completed ?? status.completed, tone: "text-emerald-300", note: "all time" },
+    { label: "Failed", value: allTime.failed ?? status.failed, tone: "text-red-300", note: "all time" },
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="card flex items-center justify-between">
-        <div>
-          <h3 className="text-sm font-semibold text-white">
-            Upload Processing Queue
-          </h3>
-          <p className="text-xs text-slate-400 mt-1">
-            Backed by{" "}
-            <b className="text-slate-300">
-              {status.mode === "redis" ? "Redis (Bull)" : "in-process memory"}
-            </b>
-            , concurrency {status.concurrency} — {status.concurrency} file
-            {status.concurrency === 1 ? "" : "s"} can be analyzed at once, the
-            rest wait their turn automatically.
-          </p>
-        </div>
-        {status.mode !== "redis" && (
-          <span className="text-xs text-amber-300 bg-amber-950/30 border border-amber-800/40 rounded-lg px-3 py-1.5 max-w-xs">
-            Set <code className="font-mono">REDIS_URL</code> in the backend's
-            .env for a persistent, Redis-backed queue. Works fine without it for
-            typical use.
-          </span>
-        )}
-      </div>
+    <div className="space-y-4">
+      {error && <Notice tone="warn">Live updates paused: {error}</Notice>}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {cards.map(({ label, value, color }) => (
-          <div key={label} className="card text-center">
-            <p
-              className={`text-3xl font-bold ${
-                color === "amber"
-                  ? "text-amber-400"
-                  : color === "sky"
-                    ? "text-sky-400"
-                    : color === "green"
-                      ? "text-green-400"
-                      : "text-red-400"
-              }`}
-            >
-              {value ?? 0}
-            </p>
-            <p className="text-xs text-slate-400 mt-1">{label}</p>
+        {cards.map((c) => (
+          <div key={c.label} className="card">
+            <p className="text-xs text-slate-400">{c.label}</p>
+            <p className={`text-3xl font-semibold tabular-nums mt-1 ${c.tone}`}>{c.value ?? 0}</p>
+            <p className="text-[11px] text-slate-500 mt-1">{c.note}</p>
           </div>
         ))}
       </div>
+
+      <div className="card">
+        <div className="flex items-start justify-between gap-4 flex-wrap mb-4">
+          <div>
+            <h3 className="section-title">In the queue</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Files being analysed right now and the ones waiting their turn. Updates every few seconds.
+            </p>
+          </div>
+          <span
+            className="chip"
+            title={
+              status.mode === "redis"
+                ? "Jobs are stored in Redis, so waiting files survive a server restart."
+                : "Set REDIS_URL in the backend .env for a queue that survives restarts."
+            }
+          >
+            {status.mode === "redis" ? "Redis queue" : "In-memory queue"} · {status.concurrency} at a time
+          </span>
+        </div>
+        {jobs.length === 0 ? (
+          <p className="text-sm text-slate-500 py-6 text-center">
+            Nothing is running. New uploads start immediately.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {jobs.map((j) => {
+              const waiting = j.queueState === "waiting" || j.status === "queued";
+              const p = Math.max(2, Math.min(100, j.progress || 0));
+              return (
+                <div key={j.jobId} className="p-3 rounded-lg border border-slate-700 bg-slate-950">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-white truncate">{j.originalName}</p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        {fmtBytes(j.fileSize)} · uploaded {formatDistanceToNow(new Date(j.createdAt), { addSuffix: true })}
+                        {j.totalTransactions ? ` · ${Number(j.processedTransactions || 0).toLocaleString()} / ${Number(j.totalTransactions).toLocaleString()} rows` : ""}
+                      </p>
+                    </div>
+                    <span className={`badge ${waiting ? "badge-medium" : "badge-low"} whitespace-nowrap`}>
+                      {waiting ? (j.position ? `#${j.position} in line` : "Waiting") : STAGE[j.status] || j.status}
+                    </span>
+                  </div>
+                  {!waiting && (
+                    <div className="mt-2.5 flex items-center gap-3">
+                      <div className="h-1.5 flex-1 rounded-sm bg-slate-800 overflow-hidden">
+                        <div className="h-full rounded-sm transition-all duration-700" style={{ width: `${p}%`, background: "var(--accent)" }} />
+                      </div>
+                      <span className="text-[11px] tabular-nums text-slate-400 w-9 text-right">{p}%</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {recent.length > 0 && (
+        <div className="card">
+          <h3 className="section-title mb-3">Recently finished</h3>
+          <div className="overflow-x-auto">
+            <table className="dg-table">
+              <thead>
+                <tr>
+                  <th>File</th>
+                  <th>Result</th>
+                  <th className="!text-right">Rows</th>
+                  <th className="!text-right">Flagged</th>
+                  <th className="!text-right">Took</th>
+                  <th>Finished</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recent.map((j) => (
+                  <tr key={j.jobId}>
+                    <td className="max-w-[260px] truncate text-slate-200" title={j.originalName}>{j.originalName}</td>
+                    <td>
+                      <span className={`badge ${j.status === "completed" ? "badge-low" : "badge-critical"}`} title={j.errorMessage || ""}>
+                        {j.status === "completed" ? "Completed" : "Failed"}
+                      </span>
+                    </td>
+                    <td className="text-right tabular-nums">{Number(j.totalTransactions || 0).toLocaleString()}</td>
+                    <td className="text-right tabular-nums text-amber-300">{Number(j.flaggedCount || 0).toLocaleString()}</td>
+                    <td className="text-right tabular-nums text-slate-400">{j.processingTimeMs ? formatDuration(j.processingTimeMs) : "—"}</td>
+                    <td className="text-slate-400 whitespace-nowrap">
+                      {formatDistanceToNow(new Date(j.completedAt || j.createdAt), { addSuffix: true })}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1030,18 +1106,9 @@ function QueueTab() {
 function BackupsTab() {
   const [backups, setBackups] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [running, setRunning] = useState(false);
-  const [busyName, setBusyName] = useState(null);
+  const [op, setOp] = useState(null); // live state of a running backup / restore
   const [error, setError] = useState(null);
 
-  // NOTE: must not be `useEffect(load, [])` with `load` as a single-expression
-  // arrow function — that returns the promise chain itself, and React treats
-  // whatever a useEffect callback returns as its cleanup function. Calling a
-  // Promise as if it were a function throws "destroy is not a function" —
-  // most visibly under React.StrictMode (main.jsx), which deliberately
-  // mounts/unmounts/remounts once in development to catch bugs like this one.
-  // Wrapping in a block-bodied effect fixes it: the effect now returns
-  // undefined, as useEffect requires.
   const load = () =>
     adminAPI
       .getBackups()
@@ -1051,43 +1118,66 @@ function BackupsTab() {
       })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
+
+  // Backups and restores run on the server in the background; follow them here until they finish.
+  const follow = () => {
+    let stopped = false;
+    const poll = async () => {
+      if (stopped) return;
+      try {
+        const { data } = await adminAPI.getBackupStatus();
+        setOp(data);
+        if (data.running) return void setTimeout(poll, 1000);
+        if (data.error)
+          toast.error(`${data.op === "restore" ? "Restore" : "Backup"} failed: ${data.error}`);
+        else if (data.op === "restore")
+          toast.success(`Restore complete — ${Object.entries(data.result?.restored || {}).map(([k, v]) => `${v.toLocaleString()} ${k}`).join(", ") || "nothing to restore"}`);
+        else if (data.op === "backup") toast.success("Backup created");
+        load();
+      } catch (e) {
+        setTimeout(poll, 3000);
+      }
+    };
+    poll();
+    return () => (stopped = true);
+  };
+
   useEffect(() => {
     load();
+    // a backup/restore started earlier (or by the 2:00 AM schedule) may still be running
+    adminAPI
+      .getBackupStatus()
+      .then(({ data }) => {
+        if (data?.running) {
+          setOp(data);
+          follow();
+        }
+      })
+      .catch(() => {});
   }, []);
 
-  const handleRun = async () => {
-    setRunning(true);
+  const busy = !!op?.running;
+
+  const start = async (fn, label) => {
     try {
-      await adminAPI.runBackup();
-      toast.success("Backup created");
-      load();
+      const r = await fn();
+      setOp(r.data?.state || { running: true, op: label });
+      follow();
     } catch (err) {
-      toast.error(
-        "Backup failed: " + (err.response?.data?.error || err.message),
-      );
-    } finally {
-      setRunning(false);
+      toast.error(`${label === "restore" ? "Restore" : "Backup"} failed: ${err.response?.data?.error || err.message}`);
     }
   };
 
-  const handleRestore = async (name) => {
+  const handleRun = () => start(() => adminAPI.runBackup(), "backup");
+
+  const handleRestore = (name) => {
     if (
       !window.confirm(
-        `Restore "${name}"? Existing records with matching IDs will be overwritten. Nothing is deleted.`,
+        `Restore "${name}"?\n\nRecords in the backup are written back (matching IDs are overwritten). Nothing that exists now is deleted.`,
       )
     )
       return;
-    setBusyName(name);
-    try {
-      const res = await adminAPI.restoreBackup(name);
-      toast.success(`Restored: ${JSON.stringify(res.data.restored)}`);
-    } catch (err) {
-      toast.error(
-        "Restore failed: " + (err.response?.data?.error || err.message),
-      );
-    } finally {
-      setBusyName(null);
-    }
+    start(() => adminAPI.restoreBackup(name), "restore");
   };
 
   const handleDownload = async (name) => {
@@ -1095,146 +1185,145 @@ function BackupsTab() {
       const res = await adminAPI.downloadBackup(name);
       saveBlob(new Blob([res.data]), name);
     } catch (err) {
-      toast.error(
-        "Download failed: " + (err.response?.data?.error || err.message),
-      );
+      toast.error("Download failed: " + (err.response?.data?.error || err.message));
     }
   };
 
   const handleDelete = async (name) => {
-    if (!window.confirm(`Delete backup "${name}"? This cannot be undone.`))
-      return;
+    if (!window.confirm(`Delete backup "${name}"? This cannot be undone.`)) return;
     try {
       await adminAPI.deleteBackup(name);
       setBackups((prev) => prev.filter((b) => b.name !== name));
+      toast.success("Backup deleted");
     } catch (err) {
-      toast.error(
-        "Delete failed: " + (err.response?.data?.error || err.message),
-      );
+      toast.error("Delete failed: " + (err.response?.data?.error || err.message));
     }
   };
 
-  if (loading)
-    return (
-      <div className="flex items-center justify-center h-40">
-        <Loader2 className="w-7 h-7 text-sky-400 animate-spin" />
-      </div>
-    );
+  const latest = backups[0];
+  const pctDone = op?.total ? Math.min(100, Math.round((op.done / op.total) * 100)) : null;
 
   return (
     <div className="space-y-4">
-      <div className="card flex items-center justify-between">
-        <div>
-          <h3 className="text-sm font-semibold text-white">Backups</h3>
-          <p className="text-xs text-slate-400 mt-1">
-            Automatic daily backup at 2:00 AM, retained 30 days. Covers all jobs
-            and transaction records — verified for corruption before every
-            restore, and restoring never deletes anything (it only
-            adds/overwrites by ID).
+      <div className="card flex items-start justify-between gap-4 flex-wrap">
+        <div className="max-w-2xl">
+          <h3 className="section-title">Backups</h3>
+          <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+            A full backup runs automatically every day at 2:00 AM and is kept for 30 days. It covers every analysis,
+            all transaction results (with their explanations) and the audit log. Each file is checked for damage before
+            a restore, and a restore never deletes anything — it only writes the backed-up records back.
           </p>
-        </div>
-        <button
-          onClick={handleRun}
-          disabled={running}
-          className="btn-primary text-xs flex items-center gap-1.5 flex-shrink-0"
-        >
-          {running ? (
-            <Loader2 className="w-3 h-3 animate-spin" />
-          ) : (
-            <Database className="w-3 h-3" />
+          {latest && (
+            <p className="text-xs text-slate-500 mt-2">
+              Last backup {formatDistanceToNow(new Date(latest.createdAt), { addSuffix: true })} · {fmtBytes(latest.size)}
+            </p>
           )}
-          Back Up Now
+        </div>
+        <button onClick={handleRun} disabled={busy} className="btn-primary flex-shrink-0">
+          {busy && op?.op === "backup" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Database className="w-4 h-4" />}
+          {busy && op?.op === "backup" ? "Backing up…" : "Back up now"}
         </button>
       </div>
 
-      {error && (
-        <div className="card-glass">
-          <p className="text-xs text-amber-300">
-            Could not reach the backend: {error}
+      {busy && (
+        <div className="card" role="status" aria-live="polite">
+          <div className="flex items-center justify-between text-sm">
+            <span className="text-white font-medium">
+              {op.op === "restore"
+                ? op.phase === "verifying"
+                  ? "Checking the backup file for damage…"
+                  : "Restoring records…"
+                : "Writing backup…"}
+            </span>
+            <span className="tabular-nums text-slate-400 text-xs">
+              {Number(op.done || 0).toLocaleString()}
+              {op.total ? ` / ${Number(op.total).toLocaleString()} records` : " records"}
+            </span>
+          </div>
+          <div className="h-1.5 rounded-sm bg-slate-800 overflow-hidden mt-2.5">
+            <div
+              className={`h-full rounded-sm transition-all duration-500 ${pctDone == null ? "w-1/3 animate-pulse" : ""}`}
+              style={{ width: pctDone == null ? undefined : `${pctDone}%`, background: "var(--accent)" }}
+            />
+          </div>
+          <p className="text-[11px] text-slate-500 mt-2">
+            Runs on the server — you can leave this page; it keeps going.
           </p>
         </div>
       )}
 
-      <div className="card-glass">
-        <table className="w-full text-xs">
-          <thead>
-            <tr className="border-b border-slate-700">
-              {["Created", "Jobs", "Transactions", "Size", ""].map((h) => (
-                <th
-                  key={h}
-                  className="text-left px-3 py-2 text-slate-400 font-semibold"
-                >
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {backups.map((b) => (
-              <tr
-                key={b.name}
-                className="border-b border-slate-800/50 hover:bg-slate-800/40"
-              >
-                <td className="px-3 py-2 text-slate-200">
-                  {formatDistanceToNow(new Date(b.createdAt), {
-                    addSuffix: true,
-                  })}
-                </td>
-                <td className="px-3 py-2 text-slate-300">
-                  {b.counts?.jobs ?? "—"}
-                </td>
-                <td className="px-3 py-2 text-slate-300">
-                  {b.counts?.transactions ?? "—"}
-                </td>
-                <td className="px-3 py-2 text-slate-400">
-                  {(b.size / 1024).toFixed(1)} KB
-                </td>
-                <td className="px-3 py-2">
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => handleDownload(b.name)}
-                      title="Download"
-                      className="p-1.5 rounded-lg hover:bg-sky-500/10 text-slate-400 hover:text-sky-400"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => handleRestore(b.name)}
-                      disabled={busyName === b.name}
-                      title="Restore"
-                      className="p-1.5 rounded-lg hover:bg-green-500/10 text-slate-400 hover:text-green-400 disabled:opacity-40"
-                    >
-                      {busyName === b.name ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <RotateCcw className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                    <button
-                      onClick={() => handleDelete(b.name)}
-                      title="Delete"
-                      className="p-1.5 rounded-lg hover:bg-red-500/10 text-slate-400 hover:text-red-400"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-            {backups.length === 0 && (
-              <tr>
-                <td
-                  colSpan={5}
-                  className="px-3 py-8 text-center text-slate-500"
-                >
-                  No backups yet — click "Back Up Now" or wait for the 2:00 AM
-                  schedule.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+      {error && <Notice tone="warn">Could not reach the backend: {error}</Notice>}
+
+      {loading ? (
+        <SkeletonTable rows={3} cols={5} />
+      ) : (
+        <div className="card !p-0 overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="dg-table">
+              <thead>
+                <tr>
+                  <th>Created</th>
+                  <th className="!text-right">Analyses</th>
+                  <th className="!text-right">Transactions</th>
+                  <th className="!text-right">Audit entries</th>
+                  <th className="!text-right">Size</th>
+                  <th className="!text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {backups.map((b) => (
+                  <tr key={b.name} className="hover:bg-slate-800/40">
+                    <td>
+                      <p className="text-slate-200">{new Date(b.createdAt).toLocaleString()}</p>
+                      <p className="text-[11px] text-slate-500">{formatDistanceToNow(new Date(b.createdAt), { addSuffix: true })}</p>
+                    </td>
+                    <td className="text-right tabular-nums">{b.counts?.jobs?.toLocaleString() ?? "—"}</td>
+                    <td className="text-right tabular-nums">{b.counts?.transactions?.toLocaleString() ?? "—"}</td>
+                    <td className="text-right tabular-nums text-slate-400">{b.counts?.auditLogs?.toLocaleString() ?? "—"}</td>
+                    <td className="text-right tabular-nums text-slate-400">{fmtBytes(b.size)}</td>
+                    <td>
+                      <div className="flex items-center justify-end gap-1">
+                        <button onClick={() => handleDownload(b.name)} title="Download" aria-label={`Download ${b.name}`} className="icon-btn">
+                          <Download className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => handleRestore(b.name)}
+                          disabled={busy}
+                          title="Restore"
+                          aria-label={`Restore ${b.name}`}
+                          className="icon-btn disabled:opacity-40"
+                        >
+                          {busy && op?.op === "restore" && op?.name === b.name ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <RotateCcw className="w-4 h-4" />
+                          )}
+                        </button>
+                        <button
+                          onClick={() => handleDelete(b.name)}
+                          disabled={busy && op?.name === b.name}
+                          title="Delete"
+                          aria-label={`Delete ${b.name}`}
+                          className="icon-btn hover:!text-red-400 disabled:opacity-40"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {backups.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="!py-10 text-center text-slate-500">
+                      No backups yet — click “Back up now”, or wait for the 2:00 AM schedule.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1275,9 +1364,7 @@ function LogsTab() {
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center h-32">
-          <Loader2 className="w-6 h-6 text-sky-400 animate-spin" />
-        </div>
+        <SkeletonTable rows={6} cols={6} title={false} className="!p-0 !border-0 !shadow-none" />
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-xs">

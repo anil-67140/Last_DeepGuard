@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useSelector } from "react-redux";
 import {
   analysisAPI,
@@ -105,8 +105,11 @@ export default function AnalysisPage() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState("all");
-  const [search, setSearch] = useState(""); // applied (debounced) search
-  const [searchInput, setSearchInput] = useState(""); // what is typed
+  // ?q=ACCOUNT (e.g. from the dashboard's "Accounts to investigate") opens the table already searched
+  const [params] = useSearchParams();
+  const initialQ = (params.get("q") || "").trim();
+  const [search, setSearch] = useState(initialQ); // applied (debounced) search
+  const [searchInput, setSearchInput] = useState(initialQ); // what is typed
   const [loadError, setLoadError] = useState(null); // a real server error (not "offline")
   const [loading, setLoading] = useState(true);
   const [selectedTx, setSelectedTx] = useState(null);

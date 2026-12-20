@@ -25,6 +25,7 @@ import {
   IntegrityVerdict,
   timeAgo,
   nf,
+  SkeletonLine,
 } from "../components/ui";
 
 export default function ReportsPage() {
@@ -163,7 +164,24 @@ export default function ReportsPage() {
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {[0, 1, 2].map((i) => (
-            <div key={i} className="skeleton h-52" />
+            <div key={i} className="card" aria-hidden="true">
+              <div className="flex items-start gap-3">
+                <div className="skeleton w-8 h-8 rounded" />
+                <div className="flex-1 space-y-2">
+                  <SkeletonLine w="w-3/4" h="h-3.5" />
+                  <SkeletonLine w="w-1/2" h="h-2.5" />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2 mt-5">
+                {[0, 1, 2].map((k) => (
+                  <SkeletonLine key={k} h="h-12" />
+                ))}
+              </div>
+              <div className="flex gap-2 mt-5">
+                <SkeletonLine h="h-9" />
+                <SkeletonLine w="w-24" h="h-9" />
+              </div>
+            </div>
           ))}
         </div>
       ) : totalCompleted === 0 ? (

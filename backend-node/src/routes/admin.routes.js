@@ -322,13 +322,39 @@ router.get("/backups", authenticate, requireAdmin, (req, res) => {
   }
 });
 
-router.post("/backups/run", authenticate, requireAdmin, async (req, res) => {
-  try {
-    res.status(201).json(await req.app.get("backupService").runBackup());
-  } catch (err) {
-    res.status(err.status || 500).json({ error: err.message });
-  }
+// Live progress of the current / last backup or restore (the UI polls this while one runs).
+router.get("/backups/status", authenticate, requireAdmin, (req, res) => {
+  res.json(req.app.get("backupService").getState());
 });
+
+// Backups and restores run in the BACKGROUND: a large database takes longer than any sensible HTTP timeout, so the
+// request returns 202 at once and the UI follows /backups/status. Pass ?wait=true to block until it finishes (scripts).
+function startInBackground(req, res, fn, label) {
+  const svc = req.app.get("backupService");
+  if (svc.isRunning()) {
+    const st = svc.getState();
+    return res.status(409).json({ error: st.op === "restore" ? "A restore is already running" : "A backup is already running", state: st });
+  }
+  const p = fn(svc);
+  if (req.query.wait === "true") {
+    return p.then((r) => res.status(201).json(r)).catch((err) => res.status(err.status || 500).json({ error: err.message }));
+  }
+  // validation errors (bad name, missing file) surface synchronously-ish: give them a moment before answering 202
+  let answered = false;
+  p.catch((err) => {
+    console.error(`❌ ${label} failed: ${err.message}`);
+    if (!answered) { answered = true; res.status(err.status || 500).json({ error: err.message }); }
+  });
+  setImmediate(() => {
+    if (answered) return;
+    answered = true;
+    res.status(202).json({ started: true, state: svc.getState() });
+  });
+}
+
+router.post("/backups/run", authenticate, requireAdmin, (req, res) =>
+  startInBackground(req, res, (svc) => svc.runBackup(), "Backup"),
+);
 
 router.get(
   "/backups/:name/download",
@@ -355,15 +381,8 @@ router.post(
   "/backups/:name/restore",
   authenticate,
   requireAdmin,
-  async (req, res) => {
-    try {
-      res.json(
-        await req.app.get("backupService").restoreBackup(req.params.name),
-      );
-    } catch (err) {
-      res.status(err.status || 500).json({ error: err.message });
-    }
-  },
+  (req, res) =>
+    startInBackground(req, res, (svc) => svc.restoreBackup(req.params.name), "Restore"),
 );
 
 router.delete("/backups/:name", authenticate, requireAdmin, (req, res) => {

@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { dashboardAPI } from "../utils/api";
-import { PageHeader, Notice } from "../components/ui";
+import {
+  PageHeader,
+  Notice,
+  SkeletonLine,
+  SkeletonStats,
+  SkeletonChart,
+} from "../components/ui";
 import {
   BarChart,
   Bar,
@@ -149,16 +155,15 @@ export default function PerformancePage() {
   if (loading) {
     return (
       <div className="page">
-        <div className="skeleton h-12 w-80" />
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="skeleton h-24" />
-          ))}
+        <div className="pb-5 border-b border-slate-700">
+          <SkeletonLine w="w-64" h="h-7" />
+          <SkeletonLine w="w-96 max-w-full" className="mt-3" />
         </div>
-        <div className="skeleton h-40" />
+        <SkeletonStats n={4} />
+        <SkeletonChart h={90} />
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="skeleton h-72" />
-          <div className="skeleton h-72" />
+          <SkeletonChart />
+          <SkeletonChart />
         </div>
       </div>
     );

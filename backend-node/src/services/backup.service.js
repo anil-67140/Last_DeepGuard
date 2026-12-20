@@ -27,7 +27,8 @@ const readline = require('readline');
 const { pipeline } = require('stream/promises');
 
 const NAME_RE = /^deepguard-backup-\d{8}-\d{6}\.ndjson\.gz$/;
-const RESTORE_BATCH = 1000;
+const RESTORE_BATCH = 2000;
+const READ_BATCH = 5000; // documents fetched per cursor round trip (default 101 made big backups needlessly slow)
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -37,7 +38,12 @@ function stamp(d = new Date()) {
 
 function createBackupService({ models, dir, retentionDays = 30 }) {
   fs.mkdirSync(dir, { recursive: true });
-  let running = false; // prevents two backups (e.g. cron + manual click) overlapping
+  let running = false; // prevents two backups/restores (e.g. cron + manual click) overlapping
+  // Live state of the current (or last) backup/restore, so the UI can show progress without holding an HTTP request
+  // open for minutes (a large database takes longer than the browser's request timeout).
+  let state = { op: null, running: false };
+  const setState = (patch) => { state = { ...state, ...patch }; };
+  function getState() { return { ...state }; }
 
   function resolveName(name) {
     if (typeof name !== 'string' || !NAME_RE.test(name)) {
@@ -48,12 +54,22 @@ function createBackupService({ models, dir, retentionDays = 30 }) {
     return full;
   }
 
+  function busyError() {
+    const e = new Error(state.op === 'restore' ? 'A restore is already running' : 'A backup is already running');
+    e.status = 409; return e;
+  }
+
   async function runBackup() {
-    if (running) { const e = new Error('A backup is already running'); e.status = 409; throw e; }
+    if (running) throw busyError();
     running = true;
     const started = Date.now();
     const createdAt = new Date();
     const name = `deepguard-backup-${stamp(createdAt)}.ndjson.gz`;
+    // mark it running FIRST: a status poll that lands before the count below must not see the previous run's "finished"
+    setState({ op: 'backup', running: true, name, startedAt: createdAt.toISOString(), done: 0, total: 0, error: null, result: null, finishedAt: null });
+    let total = 0;
+    try { for (const M of Object.values(models)) total += await M.estimatedDocumentCount(); } catch (_) {}
+    setState({ total });
     const finalPath = path.join(dir, name);
     const tmpPath = finalPath + '.tmp';
     try {
@@ -68,9 +84,10 @@ function createBackupService({ models, dir, retentionDays = 30 }) {
       await write({ _meta: { version: 1, createdAt: createdAt.toISOString(), collections: Object.keys(models) } });
       for (const [cname, Model] of Object.entries(models)) {
         counts[cname] = 0;
-        for await (const doc of Model.find({}).lean().cursor()) {
+        for await (const doc of Model.find({}).lean().cursor({ batchSize: READ_BATCH })) {
           await write({ c: cname, d: doc });
           counts[cname]++;
+          if ((state.done = state.done + 1) % 5000 === 0) setState({});
         }
       }
       await write({ _end: counts });
@@ -84,9 +101,11 @@ function createBackupService({ models, dir, retentionDays = 30 }) {
       const pruned = pruneOldBackups();
       console.log(`💾 Backup ${name}: ${JSON.stringify(counts)}, ${(size / 1024).toFixed(1)} KB` +
         (pruned.length ? `, pruned ${pruned.length} old` : ''));
+      setState({ running: false, done: state.done, result: meta, finishedAt: new Date().toISOString() });
       return { ...meta, pruned };
     } catch (err) {
       try { fs.unlinkSync(tmpPath); } catch (_) {}
+      setState({ running: false, error: err.message, finishedAt: new Date().toISOString() });
       throw err;
     } finally {
       running = false;
@@ -149,7 +168,24 @@ function createBackupService({ models, dir, retentionDays = 30 }) {
 
   async function restoreBackup(name) {
     const full = resolveName(name);
+    if (running) throw busyError();
+    running = true;
+    setState({ op: 'restore', running: true, name, startedAt: new Date().toISOString(), done: 0, total: 0, phase: 'verifying', error: null, result: null, finishedAt: null });
+    try {
+      const out = await doRestore(name, full);
+      setState({ running: false, result: out, finishedAt: new Date().toISOString() });
+      return out;
+    } catch (err) {
+      setState({ running: false, error: err.message, finishedAt: new Date().toISOString() });
+      throw err;
+    } finally {
+      running = false;
+    }
+  }
+
+  async function doRestore(name, full) {
     const expected = await verifyBackup(name); // never start writing from a bad file
+    setState({ phase: 'writing', total: Object.values(expected).reduce((a, b) => a + b, 0) });
     const restored = {}; const buffers = {};
     const flush = async (c) => {
       const buf = buffers[c];
@@ -159,6 +195,7 @@ function createBackupService({ models, dir, retentionDays = 30 }) {
         { ordered: false, timestamps: false }
       );
       restored[c] = (restored[c] || 0) + buf.length;
+      setState({ done: state.done + buf.length });
       buffers[c] = [];
     };
     for await (const rec of readLines(full)) {
@@ -175,6 +212,7 @@ function createBackupService({ models, dir, retentionDays = 30 }) {
 
   function deleteBackup(name) {
     const full = resolveName(name);
+    if (running && state.name === name) throw Object.assign(new Error('This backup is in use right now'), { status: 409 });
     fs.unlinkSync(full);
     try { fs.unlinkSync(full + '.meta.json'); } catch (_) {}
   }
@@ -190,7 +228,7 @@ function createBackupService({ models, dir, retentionDays = 30 }) {
     return task;
   }
 
-  return { runBackup, listBackups, verifyBackup, restoreBackup, deleteBackup, getBackupPath, pruneOldBackups, startScheduler };
+  return { runBackup, getState, isRunning: () => running, listBackups, verifyBackup, restoreBackup, deleteBackup, getBackupPath, pruneOldBackups, startScheduler };
 }
 
 module.exports = { createBackupService, NAME_RE };

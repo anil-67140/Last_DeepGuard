@@ -145,17 +145,118 @@ export function timeAgo(value) {
 
 export const nf = (n) => Number(n || 0).toLocaleString();
 
-/** Shown while a page's code (or the session) is loading. */
-export function PageLoader({ full = false }) {
+/* ─────────────── Skeletons: the shape of the content that is loading ─────────────── */
+
+/** One line of placeholder text. */
+export function SkeletonLine({ w = "w-full", h = "h-3", className = "" }) {
+  return <div className={`skeleton ${h} ${w} ${className}`} />;
+}
+
+/** A stat card as it will look: label, big number, small caption. */
+export function SkeletonStat() {
   return (
-    <div
-      className={`flex items-center justify-center ${full ? "min-h-screen" : "min-h-[50vh]"}`}
-      role="status"
-      aria-live="polite"
-    >
-      <div className="flex flex-col items-center gap-3">
-        <span className="w-8 h-8 rounded-lg bg-navy-600 animate-pulse" />
-        <span className="text-xs text-slate-500">Loading…</span>
+    <div className="card" aria-hidden="true">
+      <div className="flex items-center gap-2">
+        <div className="skeleton w-4 h-4 rounded" />
+        <SkeletonLine w="w-24" />
+      </div>
+      <SkeletonLine w="w-28" h="h-7" className="mt-3" />
+      <SkeletonLine w="w-20" h="h-2.5" className="mt-2.5" />
+    </div>
+  );
+}
+
+/** A row of stat cards. */
+export function SkeletonStats({ n = 4, className = "grid grid-cols-2 lg:grid-cols-4 gap-4" }) {
+  return (
+    <div className={className}>
+      {Array.from({ length: n }, (_, i) => (
+        <SkeletonStat key={i} />
+      ))}
+    </div>
+  );
+}
+
+/** A chart card: title, caption, then the plot area with faint bars. */
+export function SkeletonChart({ h = 220, className = "" }) {
+  const bars = [46, 70, 38, 88, 60, 74, 30, 52, 66, 42];
+  return (
+    <div className={`card ${className}`} aria-hidden="true">
+      <SkeletonLine w="w-40" h="h-3.5" />
+      <SkeletonLine w="w-64 max-w-full" h="h-2.5" className="mt-2" />
+      <div className="flex items-end gap-2 mt-5" style={{ height: h }}>
+        {bars.map((v, i) => (
+          <div key={i} className="skeleton flex-1 rounded-sm" style={{ height: `${v}%` }} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** A table card: header row + n rows of cells. */
+export function SkeletonTable({ rows = 6, cols = 5, title = true, className = "" }) {
+  const widths = ["w-24", "w-32", "w-16", "w-20", "w-28", "w-12", "w-20"];
+  return (
+    <div className={`card ${className}`} aria-hidden="true">
+      {title && <SkeletonLine w="w-36" h="h-3.5" className="mb-4" />}
+      <div className="flex gap-6 pb-3 border-b border-slate-700">
+        {Array.from({ length: cols }, (_, c) => (
+          <SkeletonLine key={c} w={widths[c % widths.length]} h="h-2.5" />
+        ))}
+      </div>
+      {Array.from({ length: rows }, (_, r) => (
+        <div key={r} className="flex gap-6 py-3 border-b border-slate-800 last:border-0">
+          {Array.from({ length: cols }, (_, c) => (
+            <SkeletonLine key={c} w={widths[(c + r) % widths.length]} />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** A list card: n rows with a leading mark, two lines and a trailing chip. */
+export function SkeletonList({ rows = 4, className = "" }) {
+  return (
+    <div className={`card ${className}`} aria-hidden="true">
+      <SkeletonLine w="w-40" h="h-3.5" className="mb-4" />
+      <div className="space-y-2">
+        {Array.from({ length: rows }, (_, i) => (
+          <div key={i} className="flex items-center gap-3 p-3 rounded-lg border border-slate-700">
+            <div className="skeleton w-9 h-9 rounded-full flex-shrink-0" />
+            <div className="flex-1 space-y-2">
+              <SkeletonLine w="w-1/2" />
+              <SkeletonLine w="w-1/3" h="h-2.5" />
+            </div>
+            <SkeletonLine w="w-14" h="h-5" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Shown while a page's code (or the session) is loading: the outline of a page, not a spinner. */
+export function PageLoader({ full = false }) {
+  if (full)
+    return (
+      <div className="min-h-screen flex items-center justify-center" role="status" aria-live="polite">
+        <div className="flex flex-col items-center gap-3">
+          <span className="w-8 h-8 rounded-lg bg-navy-600 animate-pulse" />
+          <span className="text-xs text-slate-500">Loading…</span>
+        </div>
+      </div>
+    );
+  return (
+    <div className="page" role="status" aria-live="polite" aria-label="Loading">
+      <div className="pb-5 border-b border-slate-700">
+        <SkeletonLine w="w-56" h="h-7" />
+        <SkeletonLine w="w-96 max-w-full" className="mt-3" />
+      </div>
+      <SkeletonStats />
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <SkeletonChart className="lg:col-span-2" />
+        <SkeletonChart />
       </div>
     </div>
   );

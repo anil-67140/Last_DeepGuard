@@ -400,9 +400,26 @@ async function saveBatch(jobId, batch, results) {
 let uploadQueue = null;
 let ioRef = null;
 
+/** Called by the Redis queue when Bull gives up on a job (e.g. its worker died): never leave it "analyzing" forever. */
+async function onQueueJobFailed(data, err) {
+  const jobId = data?.jobId;
+  if (!jobId) return;
+  const job = await Job.findOne({ jobId }).select("status").lean();
+  if (!job || job.status === "completed" || job.status === "failed") return;
+  await Transaction.deleteMany({ jobId });
+  await Job.updateOne(
+    { jobId },
+    { status: "failed", errorMessage: `Processing was interrupted (${err?.message || "worker stopped"}) — please upload the file again.` },
+  );
+  ioRef?.to(`job_${jobId}`).emit("error", { jobId, error: "Processing was interrupted — please upload the file again." });
+  if (data.filePath) fs.unlink(data.filePath, () => {});
+}
+
+const queueOptions = () => ({ processor: processUploadJob, onFailed: onQueueJobFailed });
+
 async function initUploadQueue(io) {
   ioRef = io;
-  uploadQueue = await createUploadQueue({ processor: processUploadJob });
+  uploadQueue = await createUploadQueue(queueOptions());
   return uploadQueue;
 }
 
@@ -413,11 +430,24 @@ async function initUploadQueue(io) {
  * In Redis mode Bull persists and retries jobs itself, so nothing is touched.
  */
 async function recoverInterruptedJobs() {
-  if (!uploadQueue || uploadQueue.mode !== "memory") return 0;
+  if (!uploadQueue) return 0;
   const stuck = await Job.find({ status: { $nin: ["completed", "failed"] } })
     .select("jobId")
     .lean();
+  if (!stuck.length) return 0;
+  // Redis mode: Bull keeps waiting/running jobs across restarts — leave those alone, only orphans are failed.
+  let alive = new Set();
+  if (uploadQueue.mode !== "memory") {
+    try {
+      const ids = await uploadQueue.listJobIds();
+      alive = new Set([...ids.active, ...ids.waiting]);
+    } catch (e) {
+      return 0; // can't tell which are alive: touch nothing
+    }
+  }
+  let n = 0;
   for (const j of stuck) {
+    if (alive.has(j.jobId)) continue;
     await Transaction.deleteMany({ jobId: j.jobId });
     await Job.updateOne(
       { jobId: j.jobId },
@@ -427,22 +457,51 @@ async function recoverInterruptedJobs() {
           "Interrupted by a server restart — please upload the file again.",
       },
     );
+    n++;
   }
-  if (stuck.length)
+  if (n)
     console.warn(
-      `♻️  Marked ${stuck.length} interrupted job(s) as failed after restart`,
+      `♻️  Marked ${n} interrupted job(s) as failed after restart`,
     );
-  return stuck.length;
+  return n;
 }
 
 async function getUploadQueue() {
-  if (!uploadQueue)
-    uploadQueue = await createUploadQueue({ processor: processUploadJob });
+  if (!uploadQueue) uploadQueue = await createUploadQueue(queueOptions());
   return uploadQueue;
 }
 
+/**
+ * Queue counters + WHICH files are running / waiting (with live progress from the Job documents) + the latest
+ * finished ones, so the admin Queue tab can show real jobs instead of bare numbers.
+ */
 async function getQueueStatus() {
-  return (await getUploadQueue()).getStatus();
+  const q = await getUploadQueue();
+  const status = await q.getStatus();
+  const FIELDS =
+    "jobId originalName fileSize status progress totalTransactions processedTransactions flaggedCount criticalCount processingTimeMs errorMessage createdAt completedAt -_id";
+  let ids = { active: [], waiting: [] };
+  try {
+    ids = await q.listJobIds();
+  } catch (_) {}
+  const [inFlight, recent, dbCounts] = await Promise.all([
+    Job.find({ status: { $nin: ["completed", "failed"] } }).sort({ createdAt: 1 }).limit(50).select(FIELDS).lean(),
+    Job.find({ status: { $in: ["completed", "failed"] } }).sort({ updatedAt: -1 }).limit(8).select(FIELDS).lean(),
+    Job.aggregate([{ $group: { _id: "$status", n: { $sum: 1 } } }]),
+  ]);
+  const pos = new Map(ids.waiting.map((id, i) => [id, i + 1]));
+  const running = new Set(ids.active);
+  const jobs = inFlight.map((j) => ({
+    ...j,
+    queueState: running.has(j.jobId) ? "active" : pos.has(j.jobId) ? "waiting" : "active",
+    position: pos.get(j.jobId) || null,
+  }));
+  return {
+    ...status,
+    jobs,
+    recent,
+    allTime: Object.fromEntries(dbCounts.map((c) => [c._id, c.n])), // survives restarts, unlike the in-memory counters
+  };
 }
 
 /**
@@ -454,6 +513,11 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
   const startTime = Date.now();
 
   try {
+    if (!fs.existsSync(filePath))
+      throw new Error("The uploaded file is no longer on the server — please upload it again.");
+    // A job that is processed again (Redis queue after a restart) must not end up with its rows twice.
+    await Transaction.deleteMany({ jobId });
+
     await Job.findOneAndUpdate({ jobId }, { status: "parsing", progress: 8 });
     io?.to(`job_${jobId}`).emit("progress", {
       jobId,
@@ -543,7 +607,7 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
         riskSum += r.risk_score;
         if (r.gnn_score !== null && r.gnn_score !== undefined) usedGnn = true;
       }
-      addResults(summaryAcc, results, jobId);
+      addResults(summaryAcc, results, jobId, batch);
       processed += results.length;
 
       console.log(
@@ -625,7 +689,7 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
         averageRiskScore: Math.round(avgRisk * 10) / 10,
         processingTimeMs: processingTime,
         usedGnn,
-        summary: finalizeSummary(summaryAcc), // lets the dashboard skip scanning transactions
+        summary: finalizeSummary(summaryAcc, jobId), // lets the dashboard skip scanning transactions
         timings,
         completedAt: new Date(),
       },

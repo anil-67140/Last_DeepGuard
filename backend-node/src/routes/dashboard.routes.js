@@ -45,7 +45,7 @@ router.get("/overview", authenticate, async (req, res) => {
 
     const merged = mergeSummaries(completed);
     // Jobs analysed before summaries existed are filled in once, in the background; the next load includes them.
-    const summaryPending = completed.length - merged.withSummary;
+    const summaryPending = completed.filter((j) => !j.summary || !(j.summary.v >= 2)).length;
     if (summaryPending > 0) backfillMissingSummaries().catch(() => {});
 
     const payload = {
@@ -54,6 +54,7 @@ router.get("/overview", authenticate, async (req, res) => {
       riskBreakdown: merged.riskBreakdown,
       categoryBreakdown: merged.categoryBreakdown,
       scoreDistribution: merged.scoreDistribution,
+      insights: merged.insights,
       totals,
       scope: SHARED_HISTORY ? "all" : "user",
       summaryPending,

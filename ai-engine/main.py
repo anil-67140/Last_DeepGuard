@@ -16,6 +16,7 @@ keeps a rolling per-job context (the latest CONTEXT_ROWS rows) and computes ever
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 from collections import OrderedDict
@@ -49,6 +50,10 @@ except Exception as e:  # pragma: no cover
 CONTEXT_ROWS = int(os.getenv("CONTEXT_ROWS", "200000"))      # rolling per-job history kept between chunks
 CONTEXT_JOBS = int(os.getenv("CONTEXT_JOBS", "8"))           # how many jobs' contexts are kept in memory
 MAX_BATCH = int(os.getenv("MAX_BATCH", "100000"))
+# Exact TreeSHAP costs a few ms PER ROW on the final XGBoost model, so explaining every Medium-risk row of a big upload
+# was the slowest step of the whole pipeline (minutes for a ~1M-row file). Rows are explained highest risk first (so flagged
+# rows always come before Medium ones) until this per-batch budget is used. 0 = no cap.
+SHAP_MAX_ROWS = int(os.getenv("SHAP_MAX_ROWS", "2000"))
 PIPE_LOCK = threading.Lock()
 
 
@@ -605,8 +610,19 @@ def analyze_transactions(transactions: List[Transaction], use_gnn: bool = False,
     thr = r.ensemble_threshold
 
     # ── SHAP only for rows that matter (or all, for single analysis) ──
+    t_shap = time.time()
+    shap_skipped = 0
     if shap_rows is None:
-        sel = np.arange(n_req) if always_shap else np.where(combined >= thr * 0.5)[0]
+        if always_shap:
+            sel = np.arange(n_req)
+        else:
+            cand = np.where(combined >= thr * 0.5)[0]
+            if SHAP_MAX_ROWS > 0 and len(cand) > SHAP_MAX_ROWS:
+                # highest risk first, so every flagged row is explained before any Medium one
+                keep = cand[np.argsort(-combined[cand], kind="stable")[:SHAP_MAX_ROWS]]
+                shap_skipped = len(cand) - len(keep)
+                cand = keep
+            sel = np.sort(cand)
         shap_rows = [None] * n_req
         if len(sel):
             try:
@@ -615,35 +631,42 @@ def analyze_transactions(transactions: List[Transaction], use_gnn: bool = False,
             except Exception as e:
                 logger.warning(f"SHAP computation failed: {e}")
 
-    per_ms = (time.time() - start) * 1000 / max(n_req, 1)
+    shap_ms = (time.time() - t_shap) * 1000
+    per_ms = round((time.time() - start) * 1000 / max(n_req, 1), 2)
+
+    # Plain dicts built from whole arrays (no per-row pydantic model): ~10x cheaper for a 50k-row batch, same JSON keys.
+    risk_pct = np.round(combined * 100, 2).tolist()
+    lvl = np.full(n_req, "Low", dtype=object)
+    lvl[combined >= thr * 0.5] = "Medium"
+    lvl[combined >= thr] = "High"
+    lvl[combined >= max(thr * 1.3, thr + 0.15)] = "Critical"
+    is_fraud = (combined >= thr).tolist()
+    if_pct = np.round(np.asarray(if_s, dtype="float64") * 100, 2).tolist()
+    ae_pct = np.round(np.asarray(ae_s, dtype="float64") * 100, 2).tolist()
+    xg_pct = np.round(np.asarray(xs, dtype="float64") * 100, 2).tolist()
+    g_pct = np.round(gnn_s * 100, 2).tolist() if gnn_s is not None else None
+    g_flag = (gnn_s >= r.gnn_threshold).tolist() if gnn_s is not None else None
     results = []
     for i, tx in enumerate(transactions):
-        risk = float(combined[i])
-        if risk >= max(thr * 1.3, thr + 0.15):
-            level = "Critical"
-        elif risk >= thr:
-            level = "High"
-        elif risk >= thr * 0.5:
-            level = "Medium"
-        else:
-            level = "Low"
         sh = shap_rows[i]
-        g = float(gnn_s[i]) if gnn_s is not None else None
-        results.append(AnalysisResult(
-            transaction_id=tx.transaction_id or f"TX-{i + 1:05d}",
-            risk_score=round(risk * 100, 2),
-            risk_level=level,
-            is_fraud=risk >= thr,
-            isolation_forest_score=round(float(if_s[i]) * 100, 2),
-            autoencoder_score=round(float(ae_s[i]) * 100, 2),
-            xgboost_score=round(float(xs[i]) * 100, 2),
-            gnn_score=round(g * 100, 2) if g is not None else None,
-            gnn_flagged=(g >= r.gnn_threshold) if g is not None else None,
-            fraud_category=get_fraud_category(risk, tx.payment_format or "Wire", tx.amount_paid - tx.amount_received),
-            shap_values=sh[0] if sh else None,
-            shap_signed=sh[1] if sh else None,
-            processing_time_ms=round(per_ms, 2),
-        ))
+        results.append({
+            "transaction_id": tx.transaction_id or f"TX-{i + 1:05d}",
+            "risk_score": risk_pct[i],
+            "risk_level": lvl[i],
+            "is_fraud": is_fraud[i],
+            "isolation_forest_score": if_pct[i],
+            "autoencoder_score": ae_pct[i],
+            "xgboost_score": xg_pct[i],
+            "gnn_score": g_pct[i] if g_pct is not None else None,
+            "gnn_flagged": g_flag[i] if g_flag is not None else None,
+            "fraud_category": get_fraud_category(combined[i], tx.payment_format or "Wire", tx.amount_paid - tx.amount_received),
+            "shap_values": sh[0] if sh else None,
+            "shap_signed": sh[1] if sh else None,
+            "processing_time_ms": per_ms,
+        })
+    if n_req >= 1000:
+        logger.info(f"⏱️  {n_req} rows: total {(time.time() - start):.1f}s | SHAP {shap_ms / 1000:.1f}s for "
+                    f"{sum(1 for x in shap_rows if x)} rows" + (f" ({shap_skipped} lower-risk rows over the SHAP budget)" if shap_skipped else ""))
     return {"results": results, "history_rows": int(history_rows), "gnn_scores": gnn_s}
 
 
@@ -683,24 +706,26 @@ def analyze_batch(request: BatchAnalysisRequest):
         logger.exception("Analysis failed")
         raise HTTPException(status_code=500, detail=str(e))
     results = out["results"]
-    flagged = [x for x in results if x.is_fraud]
-    critical = [x for x in results if x.risk_level == "Critical"]
-    return {
+    flagged_n = sum(1 for x in results if x["is_fraud"])
+    critical_n = sum(1 for x in results if x["risk_level"] == "Critical")
+    # Returned as a ready JSONResponse: FastAPI's response_model path would walk all 50k result dicts through
+    # jsonable_encoder first (~1 s per batch for nothing — everything here is already plain JSON types).
+    return JSONResponse({
         "job_id": request.job_id,
         "status": "completed",
         "summary": {
             "total_transactions": len(results),
-            "flagged_count": len(flagged),
-            "critical_count": len(critical),
-            "clean_count": len(results) - len(flagged),
-            "flagging_rate_pct": round(len(flagged) / max(len(results), 1) * 100, 2),
+            "flagged_count": flagged_n,
+            "critical_count": critical_n,
+            "clean_count": len(results) - flagged_n,
+            "flagging_rate_pct": round(flagged_n / max(len(results), 1) * 100, 2),
             "processing_time_ms": round((time.time() - start) * 1000, 2),
             "history_rows_used": out["history_rows"],
             "demo_mode": registry.is_demo_mode(),
         },
-        "results": [x.dict() for x in results],
+        "results": results,
         "timestamp": datetime.utcnow().isoformat(),
-    }
+    })
 
 
 @app.post("/analyze/single", response_model=Dict[str, Any])
@@ -709,7 +734,7 @@ def analyze_single(request: SingleTransactionRequest):
     try:
         out = analyze_transactions([request.transaction], use_gnn=request.use_gnn, always_shap=True)
         return {
-            "result": out["results"][0].dict(),
+            "result": out["results"][0],
             "warning": "Single transaction scored WITHOUT account history: the model was trained on behavioural history features "
                        "(prior activity of sender/receiver). For reliable results upload a file / batch so history can be computed.",
             "timestamp": datetime.utcnow().isoformat(),

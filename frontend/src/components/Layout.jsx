@@ -287,14 +287,14 @@ function ThemeChooser() {
   return (
     <div className="px-3 py-2">
       <p className="text-xs text-slate-500 mb-1.5">Appearance</p>
-      <div className="segmented w-full">
+      <div className="segmented !grid grid-cols-3 w-full">
         {THEME_OPTIONS.map(({ value, label, Icon }) => (
           <button
             key={value}
             type="button"
             aria-pressed={pref === value}
             onClick={() => setPref(value)}
-            className="flex-1 inline-flex items-center justify-center gap-1"
+            className="min-w-0 !px-1 inline-flex items-center justify-center gap-1"
           >
             <Icon className="w-3.5 h-3.5" /> {label}
           </button>
