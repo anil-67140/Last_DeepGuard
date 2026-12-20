@@ -9,37 +9,70 @@ import { clearUser } from "../store";
 import { prefetchRoute } from "../pages/lazy";
 import useBackendHealth from "../utils/useBackendHealth";
 import toast from "react-hot-toast";
+import { ChevronLeft, ChevronRight, ChevronDown } from "lucide-react";
 import {
-  LayoutDashboard,
-  Upload,
-  FileText,
-  Gauge,
-  Settings,
-  LogOut,
-  ChevronLeft,
-  ChevronRight,
-  Menu,
-  Search,
-  ChevronDown,
-} from "lucide-react";
+  BrandMark,
+  IconOverview,
+  IconIntake,
+  IconReport,
+  IconPrecision,
+  IconControls,
+  IconSearch,
+  IconSignOut,
+  IconMenu,
+  IconSun,
+  IconMoon,
+  IconMonitor,
+} from "./icons";
+import { useTheme } from "../utils/theme";
 
 const NAV_GROUPS = [
   {
     label: "Workspace",
     items: [
-      { to: "/dashboard", icon: LayoutDashboard, label: "Dashboard", hint: "Overview of all analyses" },
-      { to: "/upload", icon: Upload, label: "Analyze file", hint: "Upload a dataset for AI scoring", auditor: true },
-      { to: "/reports", icon: FileText, label: "Reports", hint: "PDF forensic reports" },
+      {
+        to: "/dashboard",
+        icon: IconOverview,
+        label: "Dashboard",
+        hint: "Overview of all analyses",
+      },
+      {
+        to: "/upload",
+        icon: IconIntake,
+        label: "Analyze file",
+        hint: "Upload a dataset for AI scoring",
+        auditor: true,
+      },
+      {
+        to: "/reports",
+        icon: IconReport,
+        label: "Reports",
+        hint: "PDF forensic reports",
+      },
     ],
   },
   {
     label: "Insights",
-    items: [{ to: "/performance", icon: Gauge, label: "Model performance", hint: "Accuracy & system metrics" }],
+    items: [
+      {
+        to: "/performance",
+        icon: IconPrecision,
+        label: "Model performance",
+        hint: "Accuracy & system metrics",
+      },
+    ],
   },
   {
     label: "Admin",
     admin: true,
-    items: [{ to: "/admin", icon: Settings, label: "Admin panel", hint: "Users, models, logs, backups" }],
+    items: [
+      {
+        to: "/admin",
+        icon: IconControls,
+        label: "Admin panel",
+        hint: "Users, models, logs, backups",
+      },
+    ],
   },
 ];
 
@@ -50,8 +83,16 @@ const ROUTE_META = [
   { match: "/reports", title: "Reports" },
   { match: "/performance", title: "Model performance" },
   { match: "/admin", title: "Admin panel" },
-  { match: "/analysis", title: "Analysis results", parent: { to: "/dashboard", label: "Dashboard" } },
-  { match: "/graph", title: "Network trace", parent: { to: "/dashboard", label: "Dashboard" } },
+  {
+    match: "/analysis",
+    title: "Analysis results",
+    parent: { to: "/dashboard", label: "Dashboard" },
+  },
+  {
+    match: "/graph",
+    title: "Network trace",
+    parent: { to: "/dashboard", label: "Dashboard" },
+  },
 ];
 
 const STORAGE_KEY = "dg.sidebar.collapsed";
@@ -81,12 +122,18 @@ function NavItem({ to, icon: Icon, label, hint, collapsed }) {
         `sidebar-link group ${isActive ? "active" : ""} ${collapsed ? "md:justify-center md:px-0" : ""}`
       }
     >
-      <Icon className="w-[18px] h-[18px] flex-shrink-0" />
-      <span className={`truncate ${collapsed ? "md:hidden" : ""}`}>{label}</span>
+      <Icon className="w-5 h-5 flex-shrink-0" />
+      <span className={`truncate ${collapsed ? "md:hidden" : ""}`}>
+        {label}
+      </span>
       {collapsed && (
         <span className="pointer-events-none absolute left-full ml-3 hidden md:group-hover:block whitespace-nowrap rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 shadow-xl z-50">
-          <span className="block text-xs font-semibold text-slate-100">{label}</span>
-          {hint && <span className="block text-[10px] text-slate-500">{hint}</span>}
+          <span className="block text-xs font-semibold text-slate-100">
+            {label}
+          </span>
+          {hint && (
+            <span className="block text-[10px] text-slate-500">{hint}</span>
+          )}
         </span>
       )}
     </NavLink>
@@ -95,32 +142,72 @@ function NavItem({ to, icon: Icon, label, hint, collapsed }) {
 
 function Logo({ small = false }) {
   return (
-    <div
-      className={`${small ? "w-8 h-8 rounded-lg" : "w-9 h-9 rounded-xl"} flex-shrink-0 flex items-center justify-center bg-[#13315c] border border-white/10`}
+    <BrandMark className={`${small ? "w-7 h-7" : "w-8 h-8"} flex-shrink-0`} />
+  );
+}
+
+const THEME_OPTIONS = [
+  { value: "light", label: "Light", Icon: IconSun },
+  { value: "dark", label: "Dark", Icon: IconMoon },
+  { value: "system", label: "System", Icon: IconMonitor },
+];
+
+/** One-click light/dark switch for the top bar. */
+function ThemeToggle() {
+  const [theme, , setPref] = useTheme();
+  const next = theme === "light" ? "dark" : "light";
+  return (
+    <button
+      type="button"
+      onClick={() => setPref(next)}
+      className="icon-btn"
+      aria-label={`Switch to ${next} theme`}
+      title={`Switch to ${next} theme`}
     >
-      <svg viewBox="0 0 24 24" className={small ? "w-4 h-4" : "w-5 h-5"} fill="none" stroke="white" strokeWidth="2.2" strokeLinejoin="round">
-        <path d="M12 3l7.5 2.8v5.6c0 4.6-3.2 8.6-7.5 9.9-4.3-1.3-7.5-5.3-7.5-9.9V5.8z" />
-        <path d="M8.8 12.2l2.2 2.2 4.3-4.5" strokeLinecap="round" />
-      </svg>
-    </div>
+      {theme === "light" ? (
+        <IconMoon className="w-[18px] h-[18px]" />
+      ) : (
+        <IconSun className="w-[18px] h-[18px]" />
+      )}
+    </button>
   );
 }
 
 function HealthDot({ status }) {
   const map = {
-    ok: { c: "bg-emerald-400 animate-pulse-ring", t: "All systems online", tc: "text-emerald-300" },
-    degraded: { c: "bg-amber-400", t: "Backend slow to respond", tc: "text-amber-300" },
+    ok: {
+      c: "bg-emerald-400 animate-pulse-ring",
+      t: "All systems online",
+      tc: "text-emerald-300",
+    },
+    degraded: {
+      c: "bg-amber-400",
+      t: "Backend slow to respond",
+      tc: "text-amber-300",
+    },
     down: { c: "bg-red-500", t: "Backend offline", tc: "text-red-300" },
-    unknown: { c: "bg-slate-500", t: "Checking connection…", tc: "text-slate-400" },
+    unknown: {
+      c: "bg-slate-500",
+      t: "Checking connection…",
+      tc: "text-slate-400",
+    },
   };
   const m = map[status] || map.unknown;
   return (
     <span
-      className="hidden sm:inline-flex items-center gap-2 text-[11px] font-medium px-2.5 py-1 rounded-full border border-slate-800 bg-slate-900/80"
+      className="hidden sm:inline-flex items-center gap-2 text-xs font-medium px-2.5 py-1 rounded-md border border-slate-700 bg-slate-900"
       title={m.t}
     >
       <i className={`w-2 h-2 rounded-full ${m.c}`} />
-      <span className={m.tc}>{status === "ok" ? "Online" : status === "down" ? "Offline" : status === "degraded" ? "Slow" : "…"}</span>
+      <span className={m.tc}>
+        {status === "ok"
+          ? "Online"
+          : status === "down"
+            ? "Offline"
+            : status === "degraded"
+              ? "Slow"
+              : "…"}
+      </span>
     </span>
   );
 }
@@ -141,22 +228,35 @@ function UserMenu({ user, role, onLogout }) {
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="flex items-center gap-2 rounded-xl pl-1 pr-2 py-1 hover:bg-slate-800/80 transition-colors"
+        className="flex items-center gap-2 rounded-lg pl-1 pr-2 py-1 hover:bg-slate-800 transition-colors"
       >
-        <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-slate-700 to-slate-800 border border-slate-700 flex items-center justify-center text-xs font-bold text-sky-300 uppercase">
+        <span className="w-8 h-8 rounded-full bg-slate-800 border border-slate-600 flex items-center justify-center text-xs font-semibold text-slate-200 uppercase">
           {name[0]}
         </span>
         <span className="hidden lg:block text-left">
-          <span className="block text-xs font-semibold text-slate-200 max-w-[140px] truncate">{name}</span>
-          <span className="block text-[10px] text-slate-500 capitalize">{role}</span>
+          <span className="block text-xs font-semibold text-slate-200 max-w-[140px] truncate">
+            {name}
+          </span>
+          <span className="block text-[10px] text-slate-500 capitalize">
+            {role}
+          </span>
         </span>
         <ChevronDown className="w-3.5 h-3.5 text-slate-500 hidden lg:block" />
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 mt-2 w-64 rounded-2xl border border-slate-700 bg-slate-900/95 backdrop-blur-xl shadow-2xl shadow-black/50 p-2 z-50 scale-in">
+        <div
+          role="menu"
+          className="absolute right-0 mt-2 w-64 rounded-xl border border-slate-700 bg-slate-900 shadow-xl shadow-black/20 p-2 z-50 scale-in"
+        >
           <div className="px-3 py-2.5">
-            <p className="text-sm font-semibold text-white truncate">{user?.email}</p>
-            <span className={`chip mt-1.5 capitalize ${ROLE_STYLE[role] || ROLE_STYLE.analyst}`}>{role}</span>
+            <p className="text-sm font-semibold text-white truncate">
+              {user?.email}
+            </p>
+            <span
+              className={`chip mt-1.5 capitalize ${ROLE_STYLE[role] || ROLE_STYLE.analyst}`}
+            >
+              {role}
+            </span>
             <p className="text-[11px] text-slate-500 mt-2 leading-snug">
               {role === "admin"
                 ? "Full access: analyses, reports and administration."
@@ -165,17 +265,41 @@ function UserMenu({ user, role, onLogout }) {
                   : "View-only access to results and reports."}
             </p>
           </div>
-          <div className="h-px bg-slate-800 my-1" />
+          <div className="h-px bg-slate-700 my-1" />
+          <ThemeChooser />
+          <div className="h-px bg-slate-700 my-1" />
           <button
             role="menuitem"
             type="button"
             onClick={onLogout}
-            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-slate-300 hover:text-red-300 hover:bg-red-500/10 transition-colors"
+            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-slate-300 hover:text-red-300 hover:bg-red-500/10 transition-colors"
           >
-            <LogOut className="w-4 h-4" /> Sign out
+            <IconSignOut className="w-4 h-4" /> Sign out
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+function ThemeChooser() {
+  const [, pref, setPref] = useTheme();
+  return (
+    <div className="px-3 py-2">
+      <p className="text-xs text-slate-500 mb-1.5">Appearance</p>
+      <div className="segmented w-full">
+        {THEME_OPTIONS.map(({ value, label, Icon }) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={pref === value}
+            onClick={() => setPref(value)}
+            className="flex-1 inline-flex items-center justify-center gap-1"
+          >
+            <Icon className="w-3.5 h-3.5" /> {label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -216,7 +340,9 @@ export default function Layout() {
       }
       if (e.key === "Escape") setMobileOpen(false);
       const el = e.target;
-      const typing = el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
+      const typing =
+        el &&
+        (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
       if (e.key === "[" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
         setCollapsed((c) => !c);
       }
@@ -233,25 +359,33 @@ export default function Layout() {
   };
 
   const canUpload = ["admin", "auditor"].includes(role);
-  const groups = NAV_GROUPS.filter((g) => !g.admin || role === "admin").map((g) => ({
-    ...g,
-    items: g.items.filter((i) => !i.auditor || canUpload),
-  }));
-  const meta = ROUTE_META.find((m) => pathname.startsWith(m.match)) || { title: "DeepGuard" };
+  const groups = NAV_GROUPS.filter((g) => !g.admin || role === "admin").map(
+    (g) => ({
+      ...g,
+      items: g.items.filter((i) => !i.auditor || canUpload),
+    }),
+  );
+  const meta = ROUTE_META.find((m) => pathname.startsWith(m.match)) || {
+    title: "DeepGuard",
+  };
   const hideWhenCollapsed = collapsed ? "md:hidden" : "";
 
   return (
     <div className="flex h-screen overflow-hidden">
       {/* mobile: dim the page behind the open drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm md:hidden fade-in" onClick={() => setMobileOpen(false)} aria-hidden="true" />
+        <div
+          className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm md:hidden fade-in"
+          onClick={() => setMobileOpen(false)}
+          aria-hidden="true"
+        />
       )}
 
       {/* ── Sidebar ── */}
       <aside
         id="app-sidebar"
         className={[
-          "z-40 flex flex-col flex-shrink-0 bg-slate-950/95 md:bg-slate-950/60 backdrop-blur-xl border-r border-slate-800/80",
+          "z-40 flex flex-col flex-shrink-0 bg-slate-900 border-r border-slate-700",
           "fixed inset-y-0 left-0 w-64 transition-transform duration-200 ease-out",
           mobileOpen ? "translate-x-0" : "-translate-x-full",
           "md:relative md:translate-x-0 md:transition-[width] md:duration-200",
@@ -264,19 +398,33 @@ export default function Layout() {
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           aria-expanded={!collapsed}
           aria-controls="app-sidebar"
-          title={collapsed ? "Expand sidebar  ( [ )" : "Collapse sidebar  ( [ )"}
-          className="hidden md:flex absolute -right-3 top-[22px] z-50 w-6 h-6 items-center justify-center rounded-full bg-slate-900 border border-slate-700 text-slate-400 hover:text-white hover:bg-sky-600 hover:border-sky-500 shadow-md transition-colors"
+          title={
+            collapsed ? "Expand sidebar  ( [ )" : "Collapse sidebar  ( [ )"
+          }
+          className="hidden md:flex absolute -right-3 top-[22px] z-50 w-6 h-6 items-center justify-center rounded-full bg-slate-900 border border-slate-600 text-slate-400 hover:text-white hover:border-slate-500 transition-colors"
         >
-          {collapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
+          {collapsed ? (
+            <ChevronRight className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronLeft className="w-3.5 h-3.5" />
+          )}
         </button>
 
         {/* Logo */}
-        <div className={`h-16 flex items-center px-5 border-b border-slate-800/80 ${collapsed ? "md:px-0 md:justify-center" : ""}`}>
-          <div className={`flex items-center gap-3 ${collapsed ? "md:justify-center" : ""}`}>
+        <div
+          className={`h-16 flex items-center px-5 border-b border-slate-700 ${collapsed ? "md:px-0 md:justify-center" : ""}`}
+        >
+          <div
+            className={`flex items-center gap-3 ${collapsed ? "md:justify-center" : ""}`}
+          >
             <Logo />
             <div className={hideWhenCollapsed}>
-              <p className="font-bold text-white text-[15px] leading-none tracking-tight">DeepGuard</p>
-              <p className="text-[11px] text-slate-500 mt-1">AI Financial Forensics</p>
+              <p className="font-semibold text-white text-[15px] leading-none">
+                DeepGuard
+              </p>
+              <p className="text-[11px] text-slate-500 mt-1">
+                AML investigation
+              </p>
             </div>
           </div>
         </div>
@@ -286,22 +434,30 @@ export default function Layout() {
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className={`w-full flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 hover:border-slate-700 hover:bg-slate-900 text-slate-500 text-xs px-3 py-2 transition-colors ${collapsed ? "md:justify-center md:px-0" : ""}`}
+            className={`w-full flex items-center gap-2.5 rounded-lg border border-slate-700 bg-slate-950 hover:border-slate-600 text-slate-500 text-[13px] px-3 py-2 transition-colors ${collapsed ? "md:justify-center md:px-0" : ""}`}
             aria-label="Quick search (Ctrl+K)"
             title="Quick search (Ctrl+K)"
           >
-            <Search className="w-4 h-4 flex-shrink-0" />
-            <span className={`flex-1 text-left ${hideWhenCollapsed}`}>Search…</span>
+            <IconSearch className="w-4 h-4 flex-shrink-0" />
+            <span className={`flex-1 text-left ${hideWhenCollapsed}`}>
+              Search…
+            </span>
             <span className={`kbd ${hideWhenCollapsed}`}>Ctrl K</span>
           </button>
         </div>
 
         {/* Nav */}
-        <nav className={`flex-1 px-3 py-4 space-y-5 overflow-y-auto ${collapsed ? "md:overflow-visible" : ""}`}>
+        <nav
+          className={`flex-1 px-3 py-4 space-y-5 overflow-y-auto ${collapsed ? "md:overflow-visible" : ""}`}
+        >
           {groups.map((g) => (
             <div key={g.label} className="space-y-1">
-              <p className={`eyebrow px-3 mb-2 ${hideWhenCollapsed}`}>{g.label}</p>
-              {collapsed && <div className="hidden md:block h-px bg-slate-800/80 mx-2 mb-2" />}
+              <p className={`eyebrow px-3 mb-2 ${hideWhenCollapsed}`}>
+                {g.label}
+              </p>
+              {collapsed && (
+                <div className="hidden md:block h-px bg-slate-700 mx-2 mb-2" />
+              )}
               {g.items.map((item) => (
                 <NavItem key={item.to} {...item} collapsed={collapsed} />
               ))}
@@ -309,20 +465,15 @@ export default function Layout() {
           ))}
         </nav>
 
-        {/* Footer */}
-        <div className={`p-3 border-t border-slate-800/80 ${hideWhenCollapsed}`}>
-          <div className="rounded-xl border border-slate-800 bg-gradient-to-br from-slate-900 to-slate-950 p-3">
-            <p className="text-[11px] font-semibold text-slate-300">Detection pipeline</p>
-            <p className="text-[10px] text-slate-500 mt-0.5 leading-snug">
-              Autoencoder → XGBoost · Isolation Forest · SHAP explanations
-            </p>
-          </div>
+        {/* Footer: theme */}
+        <div className={`p-3 border-t border-slate-700 ${hideWhenCollapsed}`}>
+          <ThemeChooser />
         </div>
       </aside>
 
       {/* ── Main ── */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-16 flex-shrink-0 flex items-center gap-3 px-4 sm:px-6 border-b border-slate-800/80 bg-slate-950/60 backdrop-blur-xl relative z-20">
+        <header className="h-16 flex-shrink-0 flex items-center gap-3 px-4 sm:px-6 border-b border-slate-700 bg-slate-900 relative z-20">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
@@ -331,38 +482,53 @@ export default function Layout() {
             aria-controls="app-sidebar"
             className="md:hidden icon-btn -ml-1"
           >
-            <Menu className="w-5 h-5" />
+            <IconMenu className="w-5 h-5" />
           </button>
           <div className="md:hidden">
             <Logo small />
           </div>
 
-          <nav aria-label="Breadcrumb" className="flex items-center gap-2 min-w-0 text-sm">
+          <nav
+            aria-label="Breadcrumb"
+            className="flex items-center gap-2 min-w-0 text-sm"
+          >
             {meta.parent && (
               <>
-                <button onClick={() => navigate(meta.parent.to)} className="hidden sm:inline text-slate-500 hover:text-slate-200 transition-colors">
+                <button
+                  onClick={() => navigate(meta.parent.to)}
+                  className="hidden sm:inline text-slate-500 hover:text-slate-200 transition-colors"
+                >
                   {meta.parent.label}
                 </button>
-                <ChevronRight className="hidden sm:inline w-3.5 h-3.5 text-slate-700" />
+                <ChevronRight className="hidden sm:inline w-3.5 h-3.5 text-slate-500" />
               </>
             )}
-            <span className="font-semibold text-slate-100 truncate">{meta.title}</span>
+            <span className="font-semibold text-slate-100 truncate">
+              {meta.title}
+            </span>
           </nav>
 
           <div className="ml-auto flex items-center gap-2">
-            <button type="button" onClick={() => setPaletteOpen(true)} className="icon-btn md:hidden" aria-label="Quick search">
-              <Search className="w-4 h-4" />
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="icon-btn md:hidden"
+              aria-label="Quick search"
+            >
+              <IconSearch className="w-4 h-4" />
             </button>
             <HealthDot status={health} />
-            <div className="w-px h-6 bg-slate-800 mx-1 hidden sm:block" />
+            <ThemeToggle />
+            <div className="w-px h-6 bg-slate-700 mx-1 hidden sm:block" />
             <UserMenu user={user} role={role} onLogout={handleLogout} />
           </div>
         </header>
 
         {health === "down" && (
-          <div className="px-4 sm:px-6 py-2 text-xs bg-red-500/10 border-b border-red-500/20 text-red-200 flex items-center gap-2">
+          <div className="px-4 sm:px-6 py-2 text-xs bg-red-500/10 border-b border-red-500/20 text-red-300 flex items-center gap-2">
             <i className="w-1.5 h-1.5 rounded-full bg-red-400" />
-            The DeepGuard backend is not reachable right now — data on screen may be out of date. It will reconnect automatically.
+            The DeepGuard backend is not reachable right now — data on screen
+            may be out of date. It will reconnect automatically.
           </div>
         )}
 
@@ -375,7 +541,12 @@ export default function Layout() {
         </main>
       </div>
 
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} groups={groups} onLogout={handleLogout} />
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        groups={groups}
+        onLogout={handleLogout}
+      />
     </div>
   );
 }

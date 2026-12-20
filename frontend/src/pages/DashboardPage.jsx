@@ -30,17 +30,23 @@ import {
   Layers,
   Briefcase,
   RefreshCw,
-  Upload as UploadIcon,
-  Brain,
-  GitBranch,
 } from "lucide-react";
+import {
+  IconTransfers,
+  IconFlag,
+  IconAlert,
+  IconCases,
+  IconMeter,
+  IconIntake,
+  IconTrail,
+} from "../components/icons";
 import { Notice, timeAgo } from "../components/ui";
 import ChartTooltip from "../components/viz/ChartTooltip";
 import { LEVEL_COLORS } from "../components/viz/riskBands";
 import { formatDuration, getJobTiming } from "../utils/duration";
 import { breakdownText } from "../components/JobTime";
 
-const AXIS = { fill: "#64748b", fontSize: 11 };
+const AXIS = { fill: "var(--chart-axis)", fontSize: 11 };
 const nf = (n) => Number(n || 0).toLocaleString();
 const short = (s, n = 14) =>
   s && s.length > n ? s.slice(0, n - 1) + "…" : s || "";
@@ -55,7 +61,7 @@ function Sparkline({ data, color }) {
       <AreaChart data={data} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
         <defs>
           <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity={0.45} />
+            <stop offset="0%" stopColor={color} stopOpacity={0.18} />
             <stop offset="100%" stopColor={color} stopOpacity={0} />
           </linearGradient>
         </defs>
@@ -63,7 +69,7 @@ function Sparkline({ data, color }) {
           type="monotone"
           dataKey="v"
           stroke={color}
-          strokeWidth={2}
+          strokeWidth={1.5}
           fill={`url(#${id})`}
           isAnimationActive={false}
         />
@@ -72,32 +78,18 @@ function Sparkline({ data, color }) {
   );
 }
 
-function KpiCard({ icon: Icon, label, value, sub, color, spark, delay = 0 }) {
+function KpiCard({ icon: Icon, label, value, sub, color, spark }) {
   return (
-    <div
-      className="card-glass relative overflow-hidden fade-up"
-      style={{ animationDelay: `${delay}ms` }}
-    >
-      <div
-        className="absolute -top-10 -right-10 w-32 h-32 rounded-full blur-3xl opacity-20"
-        style={{ background: color }}
-      />
-      <div className="flex items-start justify-between relative">
-        <div className="min-w-0">
-          <p className="eyebrow">{label}</p>
-          <p className="text-[28px] leading-tight font-bold text-white mt-1 tabular-nums">
-            {value}
-          </p>
-          {sub && <p className="text-xs text-slate-400 mt-0.5">{sub}</p>}
-        </div>
-        <div
-          className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0"
-          style={{ background: `${color}22`, border: `1px solid ${color}44` }}
-        >
-          <Icon className="w-4 h-4" style={{ color }} />
-        </div>
+    <div className="card !p-4 flex flex-col">
+      <div className="flex items-center gap-2 text-slate-400">
+        <Icon className="w-4 h-4" style={{ color }} />
+        <p className="text-xs font-medium">{label}</p>
       </div>
-      <div className="mt-2 -mx-1">
+      <p className="text-[26px] leading-tight font-semibold text-white mt-2 tabular-nums">
+        {value}
+      </p>
+      {sub && <p className="text-xs text-slate-500 mt-0.5">{sub}</p>}
+      <div className="mt-auto pt-2 -mx-1">
         <Sparkline data={spark} color={color} />
       </div>
     </div>
@@ -168,61 +160,53 @@ const greeting = () => {
 /** First-run guide: what to do and what happens next. */
 function GettingStarted({ canUpload, onStart }) {
   const steps = [
-    {
-      icon: UploadIcon,
-      title: "Upload transactions",
-      text: "CSV or Excel in the IBM AML format — up to 100 MB.",
-    },
-    {
-      icon: Brain,
-      title: "AI scores every payment",
-      text: "Autoencoder → XGBoost risk score, plus an anomaly signal and SHAP reasons.",
-    },
-    {
-      icon: GitBranch,
-      title: "Investigate & report",
-      text: "Trace suspicious money through the account graph and export a sealed PDF.",
-    },
+    [
+      "Upload transactions",
+      "CSV or Excel in the IBM AML format — up to 100 MB.",
+    ],
+    [
+      "Every payment is scored",
+      "Autoencoder → XGBoost risk score, an anomaly signal and the reasons (SHAP).",
+    ],
+    [
+      "Investigate and report",
+      "Trace suspicious money through the account graph and export a sealed PDF.",
+    ],
   ];
   return (
-    <div className="card-glass fade-up overflow-hidden">
-      <div className="absolute -right-20 -top-20 w-72 h-72 rounded-full bg-sky-500/10 blur-3xl pointer-events-none" />
-      <div className="relative flex items-start justify-between gap-6 flex-wrap">
+    <div className="card">
+      <div className="flex items-start justify-between gap-6 flex-wrap">
         <div>
-          <p className="eyebrow">Get started</p>
-          <h2 className="text-lg font-bold text-white mt-1">
-            Run your first analysis in three steps
-          </h2>
+          <h2 className="section-title">Run your first analysis</h2>
+          <p className="section-sub">
+            Nothing has been analysed yet. Here is how it works.
+          </p>
         </div>
         {canUpload && (
           <button onClick={onStart} className="btn-primary">
-            <FileUp className="w-4 h-4" /> Upload a dataset
+            <IconIntake className="w-4 h-4" /> Upload a dataset
           </button>
         )}
       </div>
-      <ol className="relative grid sm:grid-cols-3 gap-3 mt-5">
-        {steps.map(({ icon: Icon, title, text }, i) => (
-          <li
-            key={title}
-            className="rounded-xl border border-slate-800 bg-slate-900/60 p-4"
-          >
-            <div className="flex items-center gap-2.5 mb-2">
-              <span className="w-7 h-7 rounded-lg bg-sky-500/10 border border-sky-500/20 flex items-center justify-center">
-                <Icon className="w-3.5 h-3.5 text-sky-300" />
+      <ol className="grid sm:grid-cols-3 gap-6 mt-5 pt-5 border-t border-slate-700">
+        {steps.map(([title, text], i) => (
+          <li key={title} className="flex gap-3">
+            <span className="font-serif text-2xl leading-none text-slate-500 tabular-nums">
+              {i + 1}
+            </span>
+            <span>
+              <span className="block text-sm font-semibold text-white">
+                {title}
               </span>
-              <span className="text-[11px] font-semibold text-slate-500">
-                STEP {i + 1}
+              <span className="block text-xs text-slate-400 mt-1 leading-relaxed">
+                {text}
               </span>
-            </div>
-            <p className="text-sm font-semibold text-slate-100">{title}</p>
-            <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-              {text}
-            </p>
+            </span>
           </li>
         ))}
       </ol>
       {!canUpload && (
-        <p className="relative text-xs text-slate-500 mt-4">
+        <p className="text-xs text-slate-500 mt-4">
           Your account is view-only — ask an auditor or admin to upload a
           dataset.
         </p>
@@ -452,15 +436,15 @@ export default function DashboardPage() {
       {/* KPI row */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
         <KpiCard
-          icon={Activity}
+          icon={IconTransfers}
           label="Total transactions"
-          color="#38bdf8"
+          color="#3b82f6"
           value={nf(totals.totalTransactions)}
           sub="analysed so far"
           spark={spark("totalTransactions")}
         />
         <KpiCard
-          icon={Flame}
+          icon={IconFlag}
           label="Flagged as fraud"
           color="#f59e0b"
           value={nf(totals.totalFlagged)}
@@ -469,7 +453,7 @@ export default function DashboardPage() {
           spark={spark("flaggedCount")}
         />
         <KpiCard
-          icon={AlertTriangle}
+          icon={IconAlert}
           label="Critical risk"
           color="#ef4444"
           value={nf(totals.totalCritical)}
@@ -482,18 +466,18 @@ export default function DashboardPage() {
           spark={spark("criticalCount")}
         />
         <KpiCard
-          icon={Briefcase}
+          icon={IconCases}
           label="Jobs processed"
-          color="#22c55e"
+          color="#64748b"
           value={nf(jobCount)}
           delay={150}
           sub="All time"
           spark={spark("totalTransactions")}
         />
         <KpiCard
-          icon={Gauge}
+          icon={IconMeter}
           label="Avg risk score"
-          color="#a78bfa"
+          color="#64748b"
           value={avgRisk.toFixed(1)}
           delay={200}
           sub="mean of recent jobs · 0–100"
@@ -503,7 +487,7 @@ export default function DashboardPage() {
 
       {/* Trend + donut */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="card-glass lg:col-span-2 fade-up">
+        <div className="card lg:col-span-2">
           <CardHeader
             title="Flagged Transactions — Recent Jobs"
             sub="Flagged transactions (bars) and how many were Critical (line) in the latest analyses"
@@ -520,7 +504,7 @@ export default function DashboardPage() {
                     <stop offset="100%" stopColor="#b45309" stopOpacity={0.5} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid stroke="#161c29" vertical={false} />
+                <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
                 <XAxis
                   dataKey="name"
                   tick={AXIS}
@@ -535,7 +519,7 @@ export default function DashboardPage() {
                   allowDecimals={false}
                 />
                 <Tooltip
-                  cursor={{ fill: "rgba(148,163,184,0.06)" }}
+                  cursor={{ fill: "var(--chart-cursor)" }}
                   content={
                     <ChartTooltip
                       labelFormat={(_, p) => p?.[0]?.payload?.file}
@@ -560,7 +544,7 @@ export default function DashboardPage() {
                   isAnimationActive={false}
                   dot={{
                     r: 4,
-                    fill: "#0c111b",
+                    fill: "var(--surface)",
                     stroke: "#ef4444",
                     strokeWidth: 2,
                   }}
@@ -572,7 +556,7 @@ export default function DashboardPage() {
           )}
         </div>
 
-        <div className="card-glass fade-up">
+        <div className="card">
           <CardHeader
             title="Risk Distribution"
             sub="Transactions needing attention, by level"
@@ -586,7 +570,13 @@ export default function DashboardPage() {
                       data={
                         donutData.length
                           ? donutData
-                          : [{ name: "None", value: 1, color: "#161c29" }]
+                          : [
+                              {
+                                name: "None",
+                                value: 1,
+                                color: "var(--chart-track)",
+                              },
+                            ]
                       }
                       dataKey="value"
                       innerRadius={58}
@@ -598,7 +588,7 @@ export default function DashboardPage() {
                     >
                       {(donutData.length
                         ? donutData
-                        : [{ color: "#161c29" }]
+                        : [{ color: "var(--chart-track)" }]
                       ).map((d, i) => (
                         <Cell key={i} fill={d.color} />
                       ))}
@@ -650,7 +640,7 @@ export default function DashboardPage() {
 
       {/* Typologies + histogram */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="card-glass fade-up">
+        <div className="card">
           <CardHeader
             title="What kind of fraud?"
             sub="Flagged transactions by detected typology"
@@ -666,13 +656,13 @@ export default function DashboardPage() {
                       {nf(c.count)}
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
+                  <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
                     <div
                       className="h-full rounded-full grow-right"
                       style={{
                         width: `${(c.count / maxCat) * 100}%`,
                         animationDelay: `${i * 60}ms`,
-                        background: "linear-gradient(90deg,#7c3aed,#ec4899)",
+                        background: "var(--accent)",
                       }}
                     />
                   </div>
@@ -688,7 +678,7 @@ export default function DashboardPage() {
           )}
         </div>
 
-        <div className="card-glass fade-up">
+        <div className="card">
           <CardHeader
             title="Risk-score distribution"
             sub={
@@ -705,7 +695,7 @@ export default function DashboardPage() {
                   data={hist}
                   margin={{ top: 8, right: 8, left: -8, bottom: 0 }}
                 >
-                  <CartesianGrid stroke="#161c29" vertical={false} />
+                  <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
                   <XAxis
                     dataKey="label"
                     tick={{ ...AXIS, fontSize: 10 }}
@@ -725,7 +715,7 @@ export default function DashboardPage() {
                     }
                   />
                   <Tooltip
-                    cursor={{ fill: "rgba(148,163,184,0.06)" }}
+                    cursor={{ fill: "var(--chart-cursor)" }}
                     content={
                       <ChartTooltip
                         labelFormat={(l) => `Risk score ${l}`}
@@ -778,7 +768,7 @@ export default function DashboardPage() {
 
       {/* Alerts + jobs */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="card-glass fade-up">
+        <div className="card">
           <CardHeader
             title="Recent High-Risk Alerts"
             sub="Click to trace the account network"
@@ -803,7 +793,7 @@ export default function DashboardPage() {
                         `/graph/${a.transactionId}${a.jobId ? `?jobId=${a.jobId}` : ""}`,
                       )
                     }
-                    className="group flex items-center gap-3 p-3 rounded-xl bg-slate-800/40 hover:bg-slate-700/50 border border-transparent hover:border-slate-600 cursor-pointer transition-all"
+                    className="group flex items-center gap-3 p-3 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 cursor-pointer transition-all"
                   >
                     <div className="relative w-10 h-10 flex-shrink-0">
                       <svg viewBox="0 0 36 36" className="w-10 h-10 -rotate-90">
@@ -812,7 +802,7 @@ export default function DashboardPage() {
                           cy="18"
                           r="15"
                           fill="none"
-                          stroke="#161c29"
+                          stroke="var(--chart-grid)"
                           strokeWidth="4"
                         />
                         <circle
@@ -847,7 +837,7 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <div className="card-glass fade-up">
+        <div className="card">
           <CardHeader
             title="Recent Analysis Jobs"
             sub="Every analysis done so far — click a completed one to explore it"
@@ -875,7 +865,7 @@ export default function DashboardPage() {
                   <div
                     key={job.jobId}
                     onClick={() => done && navigate(`/analysis/${job.jobId}`)}
-                    className={`flex items-center gap-3 p-3 rounded-xl bg-slate-800/40 border border-transparent transition-all ${done ? "hover:bg-slate-700/50 hover:border-slate-600 cursor-pointer" : ""}`}
+                    className={`flex items-center gap-3 p-3 rounded-lg bg-slate-950 border border-slate-700 transition-all ${done ? "hover:bg-slate-800 cursor-pointer" : ""}`}
                   >
                     <div className="flex-1 min-w-0">
                       <p className="text-xs font-medium text-slate-200 truncate">

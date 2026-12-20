@@ -4,7 +4,9 @@ import { useNavigate } from "react-router-dom";
 import { supabase, fetchRole } from "../utils/api";
 import { setUser } from "../store";
 import toast from "react-hot-toast";
-import { Eye, EyeOff, Loader2, MailCheck, Lock } from "lucide-react";
+import { Eye, EyeOff, Loader2, MailCheck } from "lucide-react";
+import { BrandMark, IconLock, IconSun, IconMoon } from "../components/icons";
+import { useTheme } from "../utils/theme";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -15,6 +17,7 @@ export default function LoginPage() {
   const [capsOn, setCapsOn] = useState(false);
   const [confirmEmail, setConfirmEmail] = useState(null); // set after sign-up -> shows the "check your email" screen
   const authUser = useSelector((s) => s.auth.user);
+  const [theme, , setThemePref] = useTheme();
   const dispatch = useDispatch();
   const navigate = useNavigate();
 
@@ -107,46 +110,59 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="login-light min-h-screen flex bg-white text-[#101828]">
+    <div className="min-h-screen flex bg-slate-900 text-white">
       {/* ── Left: the form ── */}
       <div className="w-full lg:w-[46%] flex flex-col px-6 sm:px-12 xl:px-20 py-8">
         <div className="flex items-center gap-2.5">
-          <BrandMark />
-          <span className="font-semibold text-[17px] tracking-tight">
-            DeepGuard
-          </span>
-          <span className="ml-1 text-[11px] font-medium text-[#475467] border border-[#d0d5dd] rounded px-1.5 py-px">
+          <BrandMark className="w-8 h-8" />
+          <span className="font-semibold text-[17px]">DeepGuard</span>
+          <span className="ml-1 text-[11px] font-medium text-slate-400 border border-slate-600 rounded px-1.5 py-px">
             AML
           </span>
+          <button
+            type="button"
+            onClick={() => setThemePref(theme === "light" ? "dark" : "light")}
+            className="icon-btn ml-auto"
+            aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
+            title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
+          >
+            {theme === "light" ? (
+              <IconMoon className="w-[18px] h-[18px]" />
+            ) : (
+              <IconSun className="w-[18px] h-[18px]" />
+            )}
+          </button>
         </div>
 
         <div className="flex-1 flex items-center">
           <div className="w-full max-w-[380px] mx-auto lg:mx-0 py-12">
             {confirmEmail && (
-              <div className="mb-7 rounded-lg border border-[#abefc6] bg-[#ecfdf3] p-4">
-                <div className="flex items-center gap-2 text-[#067647] font-semibold text-sm mb-1">
+              <div className="mb-7 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4">
+                <div className="flex items-center gap-2 text-emerald-300 font-semibold text-sm mb-1">
                   <MailCheck className="w-4 h-4" /> Check your email
                 </div>
-                <p className="text-[13px] text-[#344054] leading-relaxed">
+                <p className="text-[13px] text-slate-300 leading-relaxed">
                   We sent a confirmation link to{" "}
-                  <span className="font-semibold">{confirmEmail}</span>. Click
-                  it, then sign in below. (Check your spam folder if you don't
-                  see it.)
+                  <span className="font-semibold text-white">
+                    {confirmEmail}
+                  </span>
+                  . Click it, then sign in below. (Check your spam folder if you
+                  don't see it.)
                 </p>
                 <button
                   type="button"
                   onClick={() => setConfirmEmail(null)}
-                  className="mt-2 text-xs font-medium text-[#475467] hover:text-[#101828]"
+                  className="mt-2 text-xs font-medium text-slate-400 hover:text-white"
                 >
                   Dismiss
                 </button>
               </div>
             )}
 
-            <h1 className="font-serif-display text-[34px] leading-tight text-[#101828]">
+            <h1 className="font-serif font-semibold text-[34px] leading-tight text-white">
               {isRegister ? "Create an account" : "Sign in"}
             </h1>
-            <p className="text-[15px] text-[#475467] mt-2 mb-8">
+            <p className="text-[15px] text-slate-400 mt-2 mb-8">
               {isRegister
                 ? "New accounts are created as Auditors and can upload and analyse transaction files."
                 : "Sign in to review alerts, trace accounts and issue forensic reports."}
@@ -154,10 +170,7 @@ export default function LoginPage() {
 
             <form onSubmit={handleSubmit} className="space-y-5" noValidate>
               <div>
-                <label
-                  htmlFor="email"
-                  className="block text-sm font-medium text-[#344054] mb-1.5"
-                >
+                <label htmlFor="email" className="label">
                   Work email
                 </label>
                 <input
@@ -168,14 +181,11 @@ export default function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@bank.com"
-                  className="light-input"
+                  className="input w-full h-11 !text-[15px]"
                 />
               </div>
               <div>
-                <label
-                  htmlFor="password"
-                  className="block text-sm font-medium text-[#344054] mb-1.5"
-                >
+                <label htmlFor="password" className="label">
                   Password
                 </label>
                 <div className="relative">
@@ -193,13 +203,13 @@ export default function LoginPage() {
                         ? "At least 6 characters"
                         : "Enter your password"
                     }
-                    className="light-input pr-11"
+                    className="input w-full h-11 pr-11 !text-[15px]"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPass(!showPass)}
                     aria-label={showPass ? "Hide password" : "Show password"}
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 inline-flex items-center justify-center rounded-md text-[#667085] hover:text-[#101828] hover:bg-[#f2f4f7]"
+                    className="icon-btn absolute right-1.5 top-1/2 -translate-y-1/2"
                   >
                     {showPass ? (
                       <EyeOff className="w-4 h-4" />
@@ -209,7 +219,7 @@ export default function LoginPage() {
                   </button>
                 </div>
                 {capsOn && (
-                  <p className="text-[13px] text-[#b54708] mt-1.5">
+                  <p className="text-[13px] text-amber-300 mt-1.5">
                     Caps Lock is on.
                   </p>
                 )}
@@ -218,7 +228,7 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full h-11 rounded-lg bg-[#0b2545] hover:bg-[#13315c] active:bg-[#08203d] text-white text-[15px] font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-4 focus-visible:ring-[#0b2545]/20"
+                className="btn-primary w-full h-11 !text-[15px]"
               >
                 {loading && <Loader2 className="w-4 h-4 animate-spin" />}
                 {loading
@@ -231,14 +241,14 @@ export default function LoginPage() {
               </button>
             </form>
 
-            <p className="mt-6 text-sm text-[#475467]">
+            <p className="mt-6 text-sm text-slate-400">
               {isRegister
                 ? "Already have an account? "
                 : "Don't have an account? "}
               <button
                 type="button"
                 onClick={() => setIsRegister(!isRegister)}
-                className="font-semibold text-[#0b2545] underline underline-offset-4 decoration-[#98a2b3] hover:decoration-[#0b2545]"
+                className="font-semibold text-white underline underline-offset-4 decoration-slate-500 hover:decoration-current"
               >
                 {isRegister ? "Sign in" : "Register"}
               </button>
@@ -246,8 +256,8 @@ export default function LoginPage() {
 
             {/* Demo Buttons (only when VITE_ENABLE_DEMO=true) */}
             {DEMO_ENABLED && (
-              <div className="mt-8 pt-6 border-t border-[#eaecf0]">
-                <p className="text-xs font-medium text-[#667085] mb-3">
+              <div className="mt-8 pt-6 border-t border-slate-700">
+                <p className="text-xs font-medium text-slate-500 mb-3">
                   Demo accounts
                 </p>
                 <div className="grid grid-cols-2 gap-2">
@@ -259,7 +269,7 @@ export default function LoginPage() {
                       key={r}
                       onClick={() => demoLogin(r)}
                       disabled={loading}
-                      className="h-10 rounded-lg border border-[#d0d5dd] bg-white text-sm font-medium text-[#344054] hover:bg-[#f9fafb] disabled:opacity-60"
+                      className="btn-secondary h-10"
                     >
                       {l}
                     </button>
@@ -270,8 +280,8 @@ export default function LoginPage() {
           </div>
         </div>
 
-        <div className="flex items-start gap-2 text-xs text-[#667085] leading-relaxed max-w-[420px]">
-          <Lock className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+        <div className="flex items-start gap-2 text-xs text-slate-500 leading-relaxed max-w-[420px]">
+          <IconLock className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
           <span>
             Sessions end after a period of inactivity and every action is
             recorded in the audit log.
@@ -280,15 +290,15 @@ export default function LoginPage() {
       </div>
 
       {/* ── Right: what the product actually does ── */}
-      <div className="hidden lg:flex flex-1 bg-[#f3f4f1] border-l border-[#e4e5e0] items-center justify-center p-12 xl:p-16">
+      <div className="hidden lg:flex flex-1 bg-slate-950 border-l border-slate-700 items-center justify-center p-12 xl:p-16">
         <div className="w-full max-w-[560px]">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#7a5c1e]">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-400">
             Anti-money-laundering investigation
           </p>
-          <h2 className="font-serif-display text-[40px] leading-[1.12] text-[#101828] mt-3">
+          <h2 className="font-serif font-semibold text-[40px] leading-[1.12] text-white mt-3">
             Every transfer scored, explained and traceable.
           </h2>
-          <p className="text-[15px] text-[#475467] mt-4 leading-relaxed max-w-[480px]">
+          <p className="text-[15px] text-slate-400 mt-4 leading-relaxed max-w-[480px]">
             Upload a transaction file and DeepGuard ranks each payment by
             laundering risk, shows the reasons behind every score, and lets you
             follow the money from account to account.
@@ -296,22 +306,20 @@ export default function LoginPage() {
 
           <AlertQueuePreview />
 
-          <dl className="grid grid-cols-3 mt-8 border-t border-[#dcddd6]">
+          <dl className="grid grid-cols-3 mt-8 border-t border-slate-700">
             {[
               ["Detection", "Autoencoder + XGBoost"],
               ["Reasons", "SHAP per transaction"],
               ["Evidence", "SHA-256 sealed PDF"],
             ].map(([k, v]) => (
               <div key={k} className="pt-4 pr-4">
-                <dt className="text-xs text-[#667085]">{k}</dt>
-                <dd className="text-sm font-semibold text-[#101828] mt-0.5">
-                  {v}
-                </dd>
+                <dt className="text-xs text-slate-500">{k}</dt>
+                <dd className="text-sm font-semibold text-white mt-0.5">{v}</dd>
               </div>
             ))}
           </dl>
 
-          <p className="text-xs text-[#98a2b3] mt-10">
+          <p className="text-xs text-slate-500 mt-10">
             Iqra University · CS Batch 2023 · Supervised by Dr. Dure e Jabeen
           </p>
         </div>
@@ -360,30 +368,21 @@ function AlertQueuePreview() {
       level: "Medium",
     },
   ];
-  const tone = {
-    Critical: {
-      bar: "#b42318",
-      text: "#b42318",
-      bg: "#fef3f2",
-      border: "#fecdca",
-    },
-    High: { bar: "#dc6803", text: "#b54708", bg: "#fffaeb", border: "#fedf89" },
-    Medium: {
-      bar: "#475467",
-      text: "#344054",
-      bg: "#f2f4f7",
-      border: "#d0d5dd",
-    },
+  const bar = { Critical: "#dc2626", High: "#ea580c", Medium: "#64748b" };
+  const badge = {
+    Critical: "badge-critical",
+    High: "badge-high",
+    Medium: "badge-medium",
   };
   return (
-    <div className="mt-9 rounded-xl bg-white border border-[#e4e5e0] shadow-[0_1px_2px_rgba(16,24,40,.06),0_12px_24px_-12px_rgba(16,24,40,.12)] overflow-hidden">
-      <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#eaecf0]">
-        <p className="text-sm font-semibold text-[#101828]">Alert queue</p>
-        <p className="text-xs text-[#667085]">sorted by risk score</p>
+    <div className="mt-9 card !p-0 overflow-hidden">
+      <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-700">
+        <p className="text-sm font-semibold text-white">Alert queue</p>
+        <p className="text-xs text-slate-500">sorted by risk score</p>
       </div>
       <table className="w-full text-[13px]">
         <thead>
-          <tr className="text-left text-xs text-[#667085] bg-[#f9fafb]">
+          <tr className="text-left text-xs text-slate-500 bg-slate-950">
             <th className="font-medium px-5 py-2">Transaction</th>
             <th className="font-medium py-2">Amount</th>
             <th className="font-medium py-2">Risk</th>
@@ -391,75 +390,45 @@ function AlertQueuePreview() {
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => {
-            const t = tone[r.level];
-            return (
-              <tr key={r.id} className="border-t border-[#f2f4f7]">
-                <td className="px-5 py-2.5">
-                  <p className="font-medium text-[#101828] font-mono text-[12px]">
-                    {r.id}
-                  </p>
-                  <p className="text-[11px] text-[#667085] font-mono">
-                    {r.from} → {r.to}
-                  </p>
-                </td>
-                <td className="py-2.5 text-[#101828] tabular-nums">
-                  {r.amt}
-                  <span className="block text-[11px] text-[#667085]">
-                    {r.via}
-                  </span>
-                </td>
-                <td className="py-2.5">
-                  <div className="flex items-center gap-2">
-                    <div className="w-16 h-1.5 rounded-full bg-[#eaecf0] overflow-hidden">
-                      <div
-                        className="h-full rounded-full"
-                        style={{ width: `${r.score}%`, background: t.bar }}
-                      />
-                    </div>
-                    <span className="tabular-nums font-semibold text-[#101828]">
-                      {r.score}
-                    </span>
+          {rows.map((r) => (
+            <tr key={r.id} className="border-t border-slate-800">
+              <td className="px-5 py-2.5">
+                <p className="font-medium text-white font-mono text-[12px]">
+                  {r.id}
+                </p>
+                <p className="text-[11px] text-slate-500 font-mono">
+                  {r.from} → {r.to}
+                </p>
+              </td>
+              <td className="py-2.5 text-white tabular-nums">
+                {r.amt}
+                <span className="block text-[11px] text-slate-500">
+                  {r.via}
+                </span>
+              </td>
+              <td className="py-2.5">
+                <div className="flex items-center gap-2">
+                  <div className="w-16 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full rounded-full"
+                      style={{ width: `${r.score}%`, background: bar[r.level] }}
+                    />
                   </div>
-                </td>
-                <td className="py-2.5 pr-5 text-right">
-                  <span
-                    className="inline-block text-[11px] font-semibold px-2 py-0.5 rounded-md border"
-                    style={{
-                      color: t.text,
-                      background: t.bg,
-                      borderColor: t.border,
-                    }}
-                  >
-                    {r.level}
+                  <span className="tabular-nums font-semibold text-white">
+                    {r.score}
                   </span>
-                </td>
-              </tr>
-            );
-          })}
+                </div>
+              </td>
+              <td className="py-2.5 pr-5 text-right">
+                <span className={badge[r.level]}>{r.level}</span>
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
-      <p className="px-5 py-2.5 text-[11px] text-[#98a2b3] border-t border-[#f2f4f7]">
+      <p className="px-5 py-2.5 text-[11px] text-slate-500 border-t border-slate-800">
         Illustration — not real accounts.
       </p>
-    </div>
-  );
-}
-
-function BrandMark() {
-  return (
-    <div className="w-8 h-8 rounded-md flex items-center justify-center bg-[#0b2545]">
-      <svg
-        viewBox="0 0 24 24"
-        className="w-[18px] h-[18px]"
-        fill="none"
-        stroke="white"
-        strokeWidth="2"
-        strokeLinejoin="round"
-      >
-        <path d="M12 3l7.5 2.8v5.6c0 4.6-3.2 8.6-7.5 9.9-4.3-1.3-7.5-5.3-7.5-9.9V5.8z" />
-        <path d="M8.8 12.2l2.2 2.2 4.3-4.5" strokeLinecap="round" />
-      </svg>
     </div>
   );
 }

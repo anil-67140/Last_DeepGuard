@@ -42,8 +42,11 @@ api.interceptors.response.use(
     }
     let msg = serverMsg;
     if (!msg) {
-      if (err.code === "ECONNABORTED") msg = "The request timed out — the server is busy, please try again.";
-      else if (!err.response) msg = "Cannot reach the DeepGuard server. Check that the backend is running.";
+      if (err.code === "ECONNABORTED")
+        msg = "The request timed out — the server is busy, please try again.";
+      else if (!err.response)
+        msg =
+          "Cannot reach the DeepGuard server. Check that the backend is running.";
       else msg = err.message || "Request failed";
     }
     const e = new Error(msg);

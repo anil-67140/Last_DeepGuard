@@ -8,16 +8,13 @@ import {
   Loader2,
 } from "lucide-react";
 
-/** Page title row: optional icon, title, one-line description and actions on the right. */
-export function PageHeader({ icon: Icon, title, sub, actions, eyebrow }) {
+/** Page title row: title, one-line description and actions on the right.
+ *  (`icon` is accepted for compatibility but no longer drawn — a plain heading reads cleaner.) */
+// eslint-disable-next-line no-unused-vars
+export function PageHeader({ icon, title, sub, actions, eyebrow }) {
   return (
-    <div className="flex items-start justify-between gap-4 flex-wrap fade-up">
+    <div className="flex items-end justify-between gap-4 flex-wrap pb-5 border-b border-slate-700">
       <div className="flex items-start gap-3.5 min-w-0">
-        {Icon && (
-          <div className="hidden sm:flex w-11 h-11 flex-shrink-0 rounded-2xl items-center justify-center bg-slate-800/80 border border-slate-700">
-            <Icon className="w-5 h-5 text-sky-300" />
-          </div>
-        )}
         <div className="min-w-0">
           {eyebrow && <p className="eyebrow mb-1">{eyebrow}</p>}
           <h1 className="page-title">{title}</h1>
@@ -54,7 +51,7 @@ export function Notice({ tone = "info", children, action, className = "" }) {
   return (
     <div
       role={tone === "error" || tone === "warn" ? "alert" : "status"}
-      className={`flex items-center gap-3 px-4 py-2.5 rounded-xl border text-xs fade-up ${cls} ${className}`}
+      className={`flex items-center gap-3 px-4 py-2.5 rounded-lg border text-[13px] ${cls} ${className}`}
     >
       <Icon
         className={`w-4 h-4 flex-shrink-0 ${tone === "loading" ? "animate-spin" : ""}`}
@@ -78,9 +75,7 @@ export function EmptyState({
       className={`flex flex-col items-center justify-center text-center px-6 py-12 ${className}`}
     >
       {Icon && (
-        <div className="w-14 h-14 rounded-2xl bg-slate-800/80 border border-slate-700 flex items-center justify-center mb-4">
-          <Icon className="w-6 h-6 text-slate-400" />
-        </div>
+        <Icon className="w-8 h-8 text-slate-500 mb-3" strokeWidth={1.4} />
       )}
       {title && <p className="text-sm font-semibold text-slate-200">{title}</p>}
       {children && (
@@ -129,7 +124,7 @@ export function Segmented({
 /** Small "label / value" stat used on job cards. */
 export function MiniStat({ label, value, tone = "text-white" }) {
   return (
-    <div className="rounded-xl bg-slate-800/50 border border-slate-800 px-3 py-2 min-w-0">
+    <div className="rounded-lg bg-slate-800 px-3 py-2 min-w-0">
       <p className={`text-sm font-bold tabular-nums truncate ${tone}`}>
         {value}
       </p>
@@ -159,7 +154,7 @@ export function PageLoader({ full = false }) {
       aria-live="polite"
     >
       <div className="flex flex-col items-center gap-3">
-        <span className="w-9 h-9 rounded-xl bg-[#13315c] border border-white/10 animate-pulse" />
+        <span className="w-8 h-8 rounded-lg bg-navy-600 animate-pulse" />
         <span className="text-xs text-slate-500">Loading…</span>
       </div>
     </div>
@@ -182,4 +177,3 @@ export function IntegrityVerdict({ v }) {
     </p>
   );
 }
-

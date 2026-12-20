@@ -350,34 +350,35 @@ export default function PerformancePage() {
               >
                 <CartesianGrid
                   strokeDasharray="3 3"
-                  stroke="#252d3d"
+                  stroke="var(--chart-grid)"
                   horizontal={false}
                 />
                 <XAxis
                   type="number"
                   domain={[0, 1]}
-                  tick={{ fill: "#64748b", fontSize: 11 }}
+                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis
                   type="category"
                   dataKey="name"
-                  tick={{ fill: "#cbd5e1", fontSize: 11 }}
+                  tick={{ fill: "var(--fg)", fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                   width={150}
                 />
                 <Tooltip
                   contentStyle={{
-                    background: "#161c29",
-                    border: "1px solid #252d3d",
+                    background: "rgb(var(--c-slate-900))",
+                    border: "1px solid rgb(var(--c-slate-700))",
+                    color: "var(--fg)",
                     borderRadius: 8,
                   }}
                 />
                 <Legend
                   formatter={(v) => (
-                    <span style={{ color: "#94a3b8", fontSize: 11 }}>{v}</span>
+                    <span style={{ color: "var(--fg-muted)", fontSize: 11 }}>{v}</span>
                   )}
                 />
                 <Bar
@@ -514,25 +515,25 @@ export default function PerformancePage() {
               <BarChart data={shapRows} layout="vertical" margin={{ left: 24 }}>
                 <CartesianGrid
                   strokeDasharray="3 3"
-                  stroke="#252d3d"
+                  stroke="var(--chart-grid)"
                   horizontal={false}
                 />
                 <XAxis
                   type="number"
-                  tick={{ fill: "#64748b", fontSize: 11 }}
+                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis
                   type="category"
                   dataKey="label"
-                  tick={{ fill: "#cbd5e1", fontSize: 11 }}
+                  tick={{ fill: "var(--fg)", fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                   width={190}
                 />
                 <Tooltip
-                  cursor={{ fill: "rgba(148,163,184,0.06)" }}
+                  cursor={{ fill: "var(--chart-cursor)" }}
                   content={({ active, payload }) => {
                     if (!active || !payload?.length) return null;
                     const r = payload[0].payload;
@@ -579,23 +580,24 @@ export default function PerformancePage() {
           {trend.length > 0 ? (
             <ResponsiveContainer width="100%" height={240}>
               <LineChart data={trend}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#252d3d" />
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
                 <XAxis
                   dataKey="name"
-                  tick={{ fill: "#64748b", fontSize: 11 }}
+                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis
-                  tick={{ fill: "#64748b", fontSize: 11 }}
+                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                   unit="s"
                 />
                 <Tooltip
                   contentStyle={{
-                    background: "#161c29",
-                    border: "1px solid #252d3d",
+                    background: "rgb(var(--c-slate-900))",
+                    border: "1px solid rgb(var(--c-slate-700))",
+                    color: "var(--fg)",
                     borderRadius: 8,
                   }}
                 />

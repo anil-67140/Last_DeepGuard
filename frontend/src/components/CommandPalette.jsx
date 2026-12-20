@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Search, FileSpreadsheet, CornerDownLeft, LogOut, Loader2 } from "lucide-react";
+import { CornerDownLeft, Loader2 } from "lucide-react";
+import { IconSearch, IconSheet, IconSignOut, IconSun, IconMoon } from "./icons";
+import { setThemePref } from "../utils/theme";
 import { uploadAPI } from "../utils/api";
 import { prefetchRoute } from "../pages/lazy";
 import { timeAgo } from "./ui";
@@ -48,23 +50,47 @@ export default function CommandPalette({ open, onClose, groups, onLogout }) {
       .map((j) => ({
         id: `j:${j.jobId}`,
         section: "Analyses",
-        icon: FileSpreadsheet,
+        icon: IconSheet,
         title: j.originalName || j.jobId,
         sub: `${Number(j.totalTransactions || 0).toLocaleString()} tx · ${Number(j.flaggedCount || 0).toLocaleString()} flagged · ${timeAgo(j.createdAt)}`,
         run: () => navigate(`/analysis/${j.jobId}`),
         hover: () => prefetchRoute("/analysis"),
       }));
     const actions = [
-      { id: "a:logout", section: "Account", icon: LogOut, title: "Sign out", run: onLogout },
+      {
+        id: "a:light",
+        section: "Preferences",
+        icon: IconSun,
+        title: "Light theme",
+        run: () => setThemePref("light"),
+      },
+      {
+        id: "a:dark",
+        section: "Preferences",
+        icon: IconMoon,
+        title: "Dark theme",
+        run: () => setThemePref("dark"),
+      },
+      {
+        id: "a:logout",
+        section: "Account",
+        icon: IconSignOut,
+        title: "Sign out",
+        run: onLogout,
+      },
     ];
     const all = [...pages, ...analyses, ...actions];
     if (!term) return [...pages, ...analyses.slice(0, 6), ...actions];
-    return all.filter((i) => `${i.title} ${i.sub || ""}`.toLowerCase().includes(term)).slice(0, 30);
+    return all
+      .filter((i) => `${i.title} ${i.sub || ""}`.toLowerCase().includes(term))
+      .slice(0, 30);
   }, [q, jobs, groups, navigate, onLogout]);
 
   useEffect(() => setActive(0), [q]);
   useEffect(() => {
-    listRef.current?.querySelector(`[data-idx="${active}"]`)?.scrollIntoView({ block: "nearest" });
+    listRef.current
+      ?.querySelector(`[data-idx="${active}"]`)
+      ?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
   if (!open) return null;
@@ -90,16 +116,19 @@ export default function CommandPalette({ open, onClose, groups, onLogout }) {
 
   let lastSection = null;
   return (
-    <div className="fixed inset-0 z-[60] flex items-start justify-center p-4 pt-[12vh] bg-black/60 backdrop-blur-sm fade-in" onMouseDown={onClose}>
+    <div
+      className="fixed inset-0 z-[60] flex items-start justify-center p-4 pt-[12vh] bg-black/50 fade-in"
+      onMouseDown={onClose}
+    >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Quick search"
-        className="w-full max-w-xl rounded-2xl border border-slate-700 bg-slate-900/95 backdrop-blur-xl shadow-2xl shadow-black/60 overflow-hidden scale-in"
+        className="w-full max-w-xl rounded-xl border border-slate-700 bg-slate-900 shadow-2xl shadow-black/30 overflow-hidden scale-in"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-3 px-4 border-b border-slate-800">
-          <Search className="w-4 h-4 text-slate-500" />
+        <div className="flex items-center gap-3 px-4 border-b border-slate-700">
+          <IconSearch className="w-4 h-4 text-slate-500" />
           <input
             ref={inputRef}
             value={q}
@@ -117,7 +146,11 @@ export default function CommandPalette({ open, onClose, groups, onLogout }) {
               <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading analyses…
             </p>
           )}
-          {items.length === 0 && <p className="text-sm text-slate-500 text-center py-10">No results for “{q}”</p>}
+          {items.length === 0 && (
+            <p className="text-sm text-slate-500 text-center py-10">
+              No results for “{q}”
+            </p>
+          )}
           {items.map((item, idx) => {
             const header = item.section !== lastSection ? item.section : null;
             lastSection = item.section;
@@ -133,25 +166,40 @@ export default function CommandPalette({ open, onClose, groups, onLogout }) {
                     item.hover?.();
                   }}
                   onClick={() => run(item)}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-colors ${idx === active ? "bg-sky-500/10 ring-1 ring-sky-500/25" : ""}`}
+                  className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-left transition-colors ${idx === active ? "bg-slate-800" : ""}`}
                 >
-                  <span className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 border ${idx === active ? "bg-sky-500/15 border-sky-500/30 text-sky-300" : "bg-slate-800 border-slate-700 text-slate-400"}`}>
-                    <Icon className="w-4 h-4" />
-                  </span>
+                  <Icon
+                    className={`w-[18px] h-[18px] flex-shrink-0 ${idx === active ? "text-white" : "text-slate-500"}`}
+                  />
                   <span className="flex-1 min-w-0">
-                    <span className="block text-sm text-slate-100 truncate">{item.title}</span>
-                    {item.sub && <span className="block text-[11px] text-slate-500 truncate">{item.sub}</span>}
+                    <span className="block text-sm text-slate-100 truncate">
+                      {item.title}
+                    </span>
+                    {item.sub && (
+                      <span className="block text-[11px] text-slate-500 truncate">
+                        {item.sub}
+                      </span>
+                    )}
                   </span>
-                  {idx === active && <CornerDownLeft className="w-3.5 h-3.5 text-slate-500" />}
+                  {idx === active && (
+                    <CornerDownLeft className="w-3.5 h-3.5 text-slate-500" />
+                  )}
                 </button>
               </div>
             );
           })}
         </div>
-        <div className="flex items-center gap-4 px-4 py-2.5 border-t border-slate-800 text-[10px] text-slate-500">
-          <span className="flex items-center gap-1"><span className="kbd">↑</span><span className="kbd">↓</span> navigate</span>
-          <span className="flex items-center gap-1"><span className="kbd">Enter</span> open</span>
-          <span className="flex items-center gap-1 ml-auto"><span className="kbd">Ctrl K</span> toggle</span>
+        <div className="flex items-center gap-4 px-4 py-2.5 border-t border-slate-700 text-[11px] text-slate-500">
+          <span className="flex items-center gap-1">
+            <span className="kbd">↑</span>
+            <span className="kbd">↓</span> navigate
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="kbd">Enter</span> open
+          </span>
+          <span className="flex items-center gap-1 ml-auto">
+            <span className="kbd">Ctrl K</span> toggle
+          </span>
         </div>
       </div>
     </div>

@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import toast from "react-hot-toast";
+import { IconReport } from "../components/icons";
 import {
   PageHeader,
   Notice,
@@ -172,7 +173,10 @@ export default function ReportsPage() {
             title="No completed analyses yet"
             action={
               canGenerate && (
-                <button onClick={() => navigate("/upload")} className="btn-primary">
+                <button
+                  onClick={() => navigate("/upload")}
+                  className="btn-primary"
+                >
                   Upload a dataset <ArrowRight className="w-4 h-4" />
                 </button>
               )
@@ -197,13 +201,14 @@ export default function ReportsPage() {
             return (
               <div
                 key={job.jobId}
-                className="card-glass card-hover flex flex-col fade-up"
+                className="card card-hover flex flex-col"
                 style={{ animationDelay: `${Math.min(i, 8) * 40}ms` }}
               >
                 <div className="flex items-start gap-3 mb-4">
-                  <div className="w-10 h-10 rounded-xl bg-slate-800/80 border border-slate-700 flex items-center justify-center flex-shrink-0">
-                    <FileText className="w-5 h-5 text-sky-300" />
-                  </div>
+                  <IconReport
+                    className="w-6 h-6 flex-shrink-0 text-slate-500 mt-0.5"
+                    strokeWidth={1.4}
+                  />
                   <div className="flex-1 min-w-0">
                     <p
                       className="font-semibold text-slate-100 text-sm truncate"
@@ -235,7 +240,7 @@ export default function ReportsPage() {
                 </div>
 
                 {v && (
-                  <div className="mb-4 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3 relative fade-up">
+                  <div className="mb-4 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 relative">
                     <button
                       onClick={() =>
                         setVerified((x) => ({ ...x, [job.jobId]: undefined }))
@@ -268,7 +273,9 @@ export default function ReportsPage() {
                   </button>
                   <button
                     onClick={() => verify(job.jobId)}
-                    disabled={!job.reportHash || verifying[job.jobId] || offline}
+                    disabled={
+                      !job.reportHash || verifying[job.jobId] || offline
+                    }
                     title={
                       job.reportHash
                         ? "Show the evidence hash of the generated report"

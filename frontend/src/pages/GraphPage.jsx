@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { graphAPI } from "../utils/api";
 import ExplainPanel from "../components/ExplainPanel";
+import { useTheme } from "../utils/theme";
 import {
   buildModel,
   toElements,
@@ -29,48 +30,50 @@ import {
   fmtAmt,
   COL_W,
   LEVEL,
-  ORIGIN_COLOR,
-  LOOP_COLOR,
+  graphPalette,
+  graphColors,
 } from "../utils/graphModel";
 
-const CANVAS = "#0a0e17";
 const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
 // Visual encoding (also explained in the legend):
 //   node fill/border = highest risk level it touches   node size  = money moved through it
 //   line width       = money moved                      double ring = origin account
 //   violet dashed + diamond = part of a round trip back to the origin
-const STYLE = [
+// Cytoscape draws on a canvas, so the stylesheet is built from the active theme's palette.
+const makeStyle = (P) => [
   {
     selector: "node",
     style: {
       width: "data(size)",
       height: "data(size)",
-      "background-color": LEVEL.Low.fill,
-      "border-color": LEVEL.Low.line,
+      "background-color": P.Low.fill,
+      "border-color": P.Low.line,
       "border-width": 2,
       label: "data(label)",
-      color: "#cbd5e1",
+      color: P.label,
       "font-size": 12,
       "font-family": MONO,
       "text-valign": "bottom",
       "text-margin-y": 6,
-      "text-background-color": CANVAS,
+      "text-background-color": P.canvas,
       "text-background-opacity": 0.85,
       "text-background-padding": 2,
       "text-background-shape": "roundrectangle",
       "min-zoomed-font-size": 7,
     },
   },
-  ...Object.entries(LEVEL).map(([k, v]) => ({
-    selector: `node[level = "${k}"]`,
-    style: { "background-color": v.fill, "border-color": v.line },
-  })),
+  ...["Low", "Medium", "High", "Critical"]
+    .map((k) => [k, P[k]])
+    .map(([k, v]) => ({
+      selector: `node[level = "${k}"]`,
+      style: { "background-color": v.fill, "border-color": v.line },
+    })),
   {
     selector: "node[?loop]",
     style: {
       shape: "round-diamond",
-      "border-color": LOOP_COLOR,
+      "border-color": P.loop,
       "border-width": 3,
     },
   },
@@ -80,8 +83,8 @@ const STYLE = [
       shape: "ellipse",
       "border-style": "double",
       "border-width": 6,
-      "border-color": ORIGIN_COLOR,
-      "underlay-color": ORIGIN_COLOR,
+      "border-color": P.origin,
+      "underlay-color": P.origin,
       "underlay-opacity": 0.14,
       "underlay-padding": 10,
       "underlay-shape": "ellipse",
@@ -92,17 +95,17 @@ const STYLE = [
     selector: "edge",
     style: {
       width: "data(width)",
-      "line-color": LEVEL.Low.line,
-      "target-arrow-color": LEVEL.Low.line,
+      "line-color": P.Low.line,
+      "target-arrow-color": P.Low.line,
       "target-arrow-shape": "triangle",
       "arrow-scale": 0.9,
       "curve-style": "bezier",
       opacity: 0.75,
       label: "",
-      color: "#e2e8f0",
+      color: P.edgeLabel,
       "font-size": 10,
       "text-rotation": "autorotate",
-      "text-background-color": CANVAS,
+      "text-background-color": P.canvas,
       "text-background-opacity": 0.9,
       "text-background-padding": 2,
       "text-background-shape": "roundrectangle",
@@ -110,13 +113,13 @@ const STYLE = [
   },
   ...["Medium", "High", "Critical"].map((k) => ({
     selector: `edge[level = "${k}"]`,
-    style: { "line-color": LEVEL[k].line, "target-arrow-color": LEVEL[k].line },
+    style: { "line-color": P[k].line, "target-arrow-color": P[k].line },
   })),
   {
     selector: "edge[?loop]",
     style: {
-      "line-color": LOOP_COLOR,
-      "target-arrow-color": LOOP_COLOR,
+      "line-color": P.loop,
+      "target-arrow-color": P.loop,
       "line-style": "dashed",
     },
   },
@@ -137,7 +140,7 @@ const STYLE = [
   {
     selector: ".sel",
     style: {
-      "overlay-color": ORIGIN_COLOR,
+      "overlay-color": P.origin,
       "overlay-opacity": 0.22,
       "overlay-padding": 7,
     },
@@ -235,7 +238,7 @@ function Legend({ open, setOpen }) {
         <span className="w-14 flex-shrink-0">
           <span
             className="block w-4 h-4 rounded-full"
-            style={{ border: `4px double ${ORIGIN_COLOR}` }}
+            style={{ border: `4px double ${graphColors.origin}` }}
           />
         </span>
         Origin account of this trail
@@ -244,11 +247,11 @@ function Legend({ open, setOpen }) {
         <span className="w-14 flex-shrink-0 flex items-center gap-1.5">
           <span
             className="w-3 h-3 rotate-45 rounded-sm"
-            style={{ border: `2px solid ${LOOP_COLOR}` }}
+            style={{ border: `2px solid ${graphColors.loop}` }}
           />
           <span
             className="w-5 border-t-2 border-dashed"
-            style={{ borderColor: LOOP_COLOR }}
+            style={{ borderColor: graphColors.loop }}
           />
         </span>
         Money that can come back to the origin
@@ -262,6 +265,7 @@ function Legend({ open, setOpen }) {
 }
 
 export default function GraphPage() {
+  const [theme] = useTheme(); // re-render + restyle the canvas when the theme changes
   const { transactionId } = useParams();
   const [searchParams] = useSearchParams();
   const jobId = searchParams.get("jobId");
@@ -339,11 +343,15 @@ export default function GraphPage() {
     });
   }, []);
 
+  useEffect(() => {
+    cyRef.current?.style(makeStyle(graphPalette(theme)));
+  }, [theme]);
+
   // Create the Cytoscape instance once.
   useEffect(() => {
     const cy = cytoscape({
       container: boxRef.current,
-      style: STYLE,
+      style: makeStyle(graphPalette()),
       minZoom: 0.15,
       maxZoom: 2.5,
       wheelSensitivity: 0.25,
@@ -513,7 +521,7 @@ export default function GraphPage() {
     const cy = cyRef.current;
     if (!cy) return;
     const a = document.createElement("a");
-    a.href = cy.png({ full: true, scale: 2, bg: CANVAS });
+    a.href = cy.png({ full: true, scale: 2, bg: graphPalette().canvas });
     a.download = `deepguard-trail-${transactionId}.png`;
     a.click();
   };
@@ -634,7 +642,9 @@ export default function GraphPage() {
           <span>
             <b
               className="tabular-nums"
-              style={{ color: flaggedCount ? LEVEL.Critical.text : "#f1f5f9" }}
+              style={{
+                color: flaggedCount ? LEVEL.Critical.text : "var(--fg)",
+              }}
             >
               {flaggedCount}
             </b>{" "}
@@ -666,8 +676,8 @@ export default function GraphPage() {
         <div
           className="flex-1 relative min-w-0"
           style={{
-            background: CANVAS,
-            backgroundImage: "radial-gradient(#18233a 1px, transparent 1px)",
+            background: graphPalette(theme).canvas,
+            backgroundImage: `radial-gradient(${graphPalette(theme).dots} 1px, transparent 1px)`,
             backgroundSize: "24px 24px",
           }}
         >

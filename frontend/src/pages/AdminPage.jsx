@@ -82,7 +82,8 @@ export default function AdminPage() {
   const tab = TABS.some((t) => t.id === params.get("tab"))
     ? params.get("tab")
     : "overview";
-  const setTab = (id) => setParams(id === "overview" ? {} : { tab: id }, { replace: true });
+  const setTab = (id) =>
+    setParams(id === "overview" ? {} : { tab: id }, { replace: true });
 
   return (
     <div className="page">
@@ -92,16 +93,15 @@ export default function AdminPage() {
         sub="Manage users, AI model settings, the processing queue, backups and system logs."
       />
 
-      <div className="flex items-center gap-1 p-1 rounded-2xl bg-slate-900/70 border border-slate-800 overflow-x-auto w-full sm:w-fit">
+      <div className="flex items-center gap-1 border-b border-slate-700 overflow-x-auto w-full">
         {TABS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             onClick={() => setTab(id)}
             aria-pressed={tab === id}
-            className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap transition-colors
-              ${tab === id ? "bg-slate-700 text-white shadow-sm" : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"}`}
+            className={`flex items-center gap-1.5 px-3.5 py-2.5 -mb-px text-[13px] font-medium whitespace-nowrap border-b-2 transition-colors ${tab === id ? "border-[var(--accent)] text-white" : "border-transparent text-slate-400 hover:text-white"}`}
           >
-            <Icon className={`w-3.5 h-3.5 ${tab === id ? "text-sky-300" : ""}`} />
+            <Icon className="w-3.5 h-3.5" />
             {label}
           </button>
         ))}

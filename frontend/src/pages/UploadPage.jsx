@@ -21,6 +21,7 @@ import {
   ArrowRight,
   Inbox,
 } from "lucide-react";
+import { IconSheet, IconTrail } from "../components/icons";
 import {
   PageHeader,
   Segmented,
@@ -303,9 +304,9 @@ export default function UploadPage() {
         ].map(([t, d], i) => (
           <li
             key={t}
-            className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/50 px-4 py-3"
+            className="flex items-center gap-3 rounded-lg border border-slate-700 bg-slate-900 px-4 py-3"
           >
-            <span className="w-7 h-7 flex-shrink-0 rounded-full bg-slate-800 border border-slate-700 text-sky-300 text-xs font-bold flex items-center justify-center">
+            <span className="w-7 h-7 flex-shrink-0 rounded-full border border-slate-600 text-slate-300 text-xs font-semibold flex items-center justify-center">
               {i + 1}
             </span>
             <span className="min-w-0">
@@ -325,12 +326,11 @@ export default function UploadPage() {
           {/* Drop Zone */}
           <div
             {...getRootProps()}
-            className={`group relative overflow-hidden rounded-2xl border-2 border-dashed p-10 sm:p-12 text-center transition-all cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50
-              ${isDragActive ? "border-sky-400 bg-sky-500/10 scale-[1.01]" : "border-slate-700 hover:border-sky-500/50 bg-slate-900/50 hover:bg-slate-900/80"}
+            className={`group relative overflow-hidden rounded-xl border-2 border-dashed p-10 sm:p-12 text-center transition-all cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50
+              ${isDragActive ? "border-sky-500 bg-sky-500/5" : "border-slate-600 hover:border-slate-500 bg-slate-900"}
               ${uploading ? "pointer-events-none" : ""}`}
           >
             <input {...getInputProps()} />
-            <div className="absolute inset-0 grid-bg opacity-60 pointer-events-none" />
 
             {uploading ? (
               <div className="relative space-y-4">
@@ -352,16 +352,17 @@ export default function UploadPage() {
               </div>
             ) : (
               <div className="relative space-y-4">
-                <div className="w-16 h-16 rounded-2xl bg-slate-800/80 border border-slate-700 flex items-center justify-center mx-auto transition-transform group-hover:-translate-y-1">
-                  <FileSpreadsheet className="w-8 h-8 text-sky-300" />
-                </div>
+                <IconSheet
+                  className="w-10 h-10 mx-auto text-slate-500"
+                  strokeWidth={1.3}
+                />
                 <div>
                   <p className="text-white font-semibold text-base">
                     Drag & drop your transaction file
                   </p>
                   <p className="text-slate-400 text-sm mt-1">
                     or{" "}
-                    <span className="text-sky-400 font-medium">
+                    <span className="text-sky-400 font-medium underline underline-offset-4">
                       browse your computer
                     </span>
                   </p>
@@ -370,7 +371,7 @@ export default function UploadPage() {
                   {["CSV", "XLSX", "XLS"].map((t) => (
                     <span
                       key={t}
-                      className="text-[11px] font-semibold bg-slate-800 border border-slate-700 text-slate-300 px-2.5 py-1 rounded-full"
+                      className="text-[11px] font-semibold border border-slate-600 text-slate-400 px-2 py-0.5 rounded"
                     >
                       {t}
                     </span>
@@ -384,18 +385,16 @@ export default function UploadPage() {
           {/* GNN option */}
           <label
             htmlFor="useGnn"
-            className={`flex items-start gap-3 p-4 rounded-2xl border transition-colors
-            ${gnnAvailable ? "border-purple-500/25 bg-purple-500/5 cursor-pointer hover:bg-purple-500/10" : "border-slate-800 bg-slate-900/40"} ${uploading ? "pointer-events-none opacity-60" : ""}`}
+            className={`flex items-start gap-3 p-4 rounded-xl border transition-colors
+            ${gnnAvailable ? "border-slate-700 bg-slate-900 cursor-pointer hover:border-slate-600" : "border-slate-700 bg-slate-900"} ${uploading ? "pointer-events-none opacity-60" : ""}`}
           >
-            <span className="w-9 h-9 flex-shrink-0 rounded-xl bg-purple-500/10 border border-purple-500/25 flex items-center justify-center">
-              <Network className="w-4 h-4 text-purple-300" />
-            </span>
+            <IconTrail className="w-5 h-5 flex-shrink-0 mt-0.5 text-slate-400" />
             <span className="flex-1 min-w-0">
               <span
                 className={`block text-sm font-semibold ${gnnAvailable ? "text-slate-100" : "text-slate-400"}`}
               >
                 Also score with the Graph Neural Network
-                <span className="ml-2 chip border-purple-500/25 text-purple-300 bg-purple-500/10 align-middle">
+                <span className="ml-2 chip border-slate-600 text-slate-400 align-middle">
                   Optional
                 </span>
               </span>
@@ -419,8 +418,8 @@ export default function UploadPage() {
                 onChange={(e) => setUseGnn(e.target.checked)}
                 className="peer sr-only"
               />
-              <span className="block w-10 h-6 rounded-full bg-slate-700 peer-checked:bg-purple-500 peer-disabled:opacity-40 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-purple-400/60" />
-              <span className="absolute top-1 left-1 w-4 h-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-4" />
+              <span className="block w-10 h-6 rounded-full bg-slate-600 peer-checked:bg-[var(--accent)] peer-disabled:opacity-40 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-purple-400/60" />
+              <span className="absolute top-1 left-1 w-4 h-4 rounded-full bg-fixed-white shadow transition-transform peer-checked:translate-x-4" />
             </span>
           </label>
         </div>
@@ -514,7 +513,7 @@ export default function UploadPage() {
             {shownJobs.map((job) => (
               <div
                 key={job.jobId}
-                className={`rounded-2xl p-4 border transition-colors ${job.status === "completed" ? "bg-slate-900/50 border-slate-800 hover:border-slate-700" : job.status === "failed" ? "bg-red-500/[0.03] border-red-500/20" : "bg-sky-500/[0.03] border-sky-500/20"}`}
+                className={`rounded-xl p-4 border transition-colors ${job.status === "completed" ? "bg-slate-900 border-slate-700 hover:border-slate-600" : job.status === "failed" ? "bg-red-500/[0.03] border-red-500/20" : "bg-sky-500/[0.03] border-sky-500/20"}`}
               >
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div className="flex-1 min-w-0">

@@ -22,10 +22,18 @@ export default function useBackendHealth() {
         const t0 = performance.now();
         try {
           await axios.get(`${API}/health`, { timeout: 8000 });
-          if (alive) setStatus(performance.now() - t0 > SLOW_MS ? "degraded" : "ok");
+          if (alive)
+            setStatus(performance.now() - t0 > SLOW_MS ? "degraded" : "ok");
         } catch (e) {
           // 429 = rate-limited: the server is up, just busy
-          if (alive) setStatus(e.response ? (e.response.status === 429 ? "degraded" : "ok") : "down");
+          if (alive)
+            setStatus(
+              e.response
+                ? e.response.status === 429
+                  ? "degraded"
+                  : "ok"
+                : "down",
+            );
         }
       }
       if (alive) timer = setTimeout(check, EVERY_MS);
