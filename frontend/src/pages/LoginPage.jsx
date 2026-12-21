@@ -35,7 +35,7 @@ export default function LoginPage() {
     setLoading(true);
     try {
       if (isRegister) {
-        // No role is sent: new accounts are always 'auditor'. The database trigger creates the
+        // No role is sent: new accounts are always the view-only 'analyst'. The database trigger creates the
         // row in the `profiles` table; admins are promoted only by an existing admin.
         const { data, error } = await supabase.auth.signUp({
           email,
@@ -50,7 +50,7 @@ export default function LoginPage() {
         }
         if (data.session) {
           // Email confirmation is switched OFF in Supabase: the user is already signed in.
-          toast.success("Account created!");
+          toast.success("Account created — view-only until an admin grants more access.");
         } else {
           setConfirmEmail(email); // show the "check your email" screen
           setPassword("");
@@ -87,6 +87,10 @@ export default function LoginPage() {
       },
       auditor: {
         email: "auditor@deepguard.demo",
+        password: import.meta.env.VITE_DEMO_PASSWORD || "",
+      },
+      analyst: {
+        email: "analyst@deepguard.demo",
         password: import.meta.env.VITE_DEMO_PASSWORD || "",
       },
     };
@@ -260,10 +264,11 @@ export default function LoginPage() {
                 <p className="text-xs font-medium text-slate-500 mb-3">
                   Demo accounts
                 </p>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   {[
-                    ["auditor", "Demo Auditor"],
-                    ["admin", "Demo Admin"],
+                    ["analyst", "Analyst"],
+                    ["auditor", "Auditor"],
+                    ["admin", "Admin"],
                   ].map(([r, l]) => (
                     <button
                       key={r}

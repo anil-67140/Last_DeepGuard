@@ -25,6 +25,7 @@ import {
   IconMonitor,
 } from "./icons";
 import { useTheme } from "../utils/theme";
+import { can, ROLE_LABELS } from "../utils/permissions";
 
 const NAV_GROUPS = [
   {
@@ -41,7 +42,7 @@ const NAV_GROUPS = [
         icon: IconIntake,
         label: "Analyze file",
         hint: "Upload a dataset for AI scoring",
-        auditor: true,
+        permission: "analysis:upload",
       },
       {
         to: "/reports",
@@ -258,11 +259,7 @@ function UserMenu({ user, role, onLogout }) {
               {role}
             </span>
             <p className="text-[11px] text-slate-500 mt-2 leading-snug">
-              {role === "admin"
-                ? "Full access: analyses, reports and administration."
-                : role === "auditor"
-                  ? "Can upload files and generate reports."
-                  : "View-only access to results and reports."}
+              {ROLE_LABELS[role] || ROLE_LABELS.analyst}
             </p>
           </div>
           <div className="h-px bg-slate-700 my-1" />
@@ -358,11 +355,10 @@ export default function Layout() {
     toast.success("Signed out");
   };
 
-  const canUpload = ["admin", "auditor"].includes(role);
   const groups = NAV_GROUPS.filter((g) => !g.admin || role === "admin").map(
     (g) => ({
       ...g,
-      items: g.items.filter((i) => !i.auditor || canUpload),
+      items: g.items.filter((i) => !i.permission || can(role, i.permission)),
     }),
   );
   const meta = ROUTE_META.find((m) => pathname.startsWith(m.match)) || {

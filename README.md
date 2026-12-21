@@ -14,6 +14,18 @@ Trained on IBM's synthetic AML dataset (`HI-Small_Trans.csv`, 5,078,345 transact
 
 ---
 
+## 🆕 What's new in this version
+
+| Area | Change |
+| ---- | ------ |
+| **Forensic report (PDF)** | New section **"Why were these transactions flagged?"** — plain-language findings computed over *all* flagged transactions (main SHAP drivers with %, payment methods, typology and what it means, red-flag patterns, most active accounts, round-tripping pairs) plus a recommended action. New **case notes** for the 20 highest-risk transactions: why each was flagged (drivers with their real values, e.g. "payment method (ACH)"), red flags in the raw data, typology meaning and next step. Typology table explains each category; top-50 table gets a "Main drivers" column; "How to read this report" section with the exact risk bands. |
+| **Report AI text** | The LLM (Groq / Ollama / OpenAI) now only writes an optional *Investigator Narrative* from the verified findings and is labelled "AI GENERATED" only when an LLM actually wrote it. Without an LLM the report is complete (rule-based). |
+| **Exports** | Transaction CSV/JSON export has a new `whyFlagged` column. |
+| **Roles (FR-17)** | One permission matrix (`backend-node/src/config/permissions.js`) enforced on every route. Analysts are now really read-only (raw-data export was open to them). New sign-ups get **analyst** instead of auditor. An unknown/missing role falls back to analyst. Admins always see every job. Analyst demo account added. |
+| **Money trail graph (FR-9)** | Rebuilt for investigators: **"Money path" view** (only the transfers whose timing lets them carry this transaction's money) with an **"All links"** switch; **step-by-step story** of the money in time order; findings such as *"Receiver moved 99 % of it on within 1 h 16 min"*, currency conversions, repeated identical amounts, hubs, banks; **currency-correct amounts** (USD values from the dataset's own exchange rates instead of adding Rupees to Dollars); **timeline** strip; investigated transfer highlighted; account panel with **whole-file history**; collapsible side panel (`]`); trail CSV download (auditor/admin). |
+
+---
+
 ## 📁 Project Structure
 
 ```
@@ -41,10 +53,20 @@ Last_DeepGuard/
 │           ├── tables/ · figures/ · summary.json
 │
 ├── backend-node/                               # Node.js + Express — API gateway (port 4000)
-│   └── src/ (config, controllers, middleware, models, queue, routes, services, server.js) · scripts/ · backups/
+│   ├── src/config/permissions.js               # role → permission matrix (FR-17), used by every route
+│   ├── src/controllers/                        # upload (queue, chunked scoring), report (PDF), graph (money trail, account profile)
+│   ├── src/services/flagReasons.js             # "why was this flagged?" — job findings + per-transaction case notes
+│   ├── src/services/featureLabels.json         # plain-English names of the 56 model features (generated from the frontend copy)
+│   ├── src/ (middleware, models, queue, routes, services, server.js) · scripts/create-demo-users.js · backups/
 │
 ├── frontend/                                   # React + Vite + Tailwind (port 5173)
+│   ├── src/pages/GraphPage.jsx                 # money-trail graph (Cytoscape), timeline, views
+│   ├── src/components/ExplainPanel.jsx         # side panel: verdict, money path story, findings, account/flow details
+│   ├── src/utils/graphModel.js                 # pure logic: currencies → USD, time order, findings, layout
+│   ├── src/utils/permissions.js                # frontend copy of the permission matrix (only hides buttons)
 │   └── src/ (components, pages, store, utils)
+│
+├── supabase/001_profiles.sql                   # profiles table = single source of truth for roles
 │
 ├── start-all.sh · SETUP_GUIDE.md · README.md · logs/
 ```
@@ -142,6 +164,58 @@ threshold (0.977) was tuned on the full 5 M-edge graph, so on a small upload the
 
 ---
 
+## 🔎 Investigating a transaction — the money trail
+
+Open a job's results (Analysis page), click a transaction → **Trace network graph** (or the graph icon in its row).
+
+**What you see**
+
+| On screen | Meaning |
+| --------- | ------- |
+| Columns | *Money in* (left) → **origin account** (the sender of the investigated transfer) → *Money out* (right), one column per hop |
+| Colour of a circle / line | Highest risk it touches: grey Low, yellow Medium, orange High, red Critical |
+| Size / thickness | How much money moved, compared in **USD** (amounts in other currencies are converted with the dataset's own exchange rates, e.g. 73.44 INR = 1 USD) |
+| Blue glow | The transfer being investigated |
+| Violet / diamond | Accounts that link back to the origin (solid violet = a real round trip in time order) |
+| Faded, dotted | Not on this money's path — the timing makes it impossible for that transfer to carry this money (it happened before, after the money had left, or it is the origin's other payment) |
+| Labels on lines | The amount in its own currency (`13.7K USD`, `×3 347.0K INR` = three transfers) |
+
+**How to work through a case**
+
+1. Keep the default **Money path** view. It shows only what funded the origin just before and where the money went after.
+2. Read **"The money's path, step by step"** in the side panel, for example:
+   *same minute — 80C93DF00 converts 289.9K MXN into USD (arrives as 13.7K USD) → investigated transfer — 80C93DF00 sends 13.7K USD to 8113EEDB0 → 1 h 16 min later — 8113EEDB0 converts 13.6K USD into INR.*
+   Click a step to see it on the graph.
+3. Read **"What the trail shows"**: the findings, most serious first. Click one to light up the accounts that prove it.
+   Findings include: money moved on within hours (mule / pass-through), round trips in time order, currency conversions,
+   identical amounts repeated (structuring), fan-out / fan-in, hubs, number of banks, Bitcoin, other high-risk accounts.
+4. Click an **account** for its path from the origin, what it sent/received in this trail, and its **history across the whole
+   file** (transactions, % flagged, counterparties, active period, typologies). Click a **line** for each transfer, its
+   currency conversion and how long before/after the investigated transfer it happened.
+5. Switch to **All links** to see the wider network, use **Hops** (1–5) and **Money in / out** to widen or narrow it, and the
+   **timeline** (bottom) to see the order of events. Download the picture (PNG) or, as auditor/admin, the trail (CSV).
+
+The side panel can be collapsed with its button or the `]` key (the left sidebar uses `[`).
+
+---
+
+## 📄 The forensic report (PDF)
+
+Reports → **PDF report** (auditor/admin). Sections:
+
+1. **Executive summary** — totals and an overall risk rating (HIGH when there are Critical alerts or ≥ 5 % flagged).
+2. **Why were these transactions flagged?** — findings over *all* flagged transactions (not only the top 100) and a recommended action.
+3. **Investigator narrative** — only when an LLM is configured; written from section 2 and marked "AI GENERATED".
+4. **Fraud typologies** — count, share and what each category means.
+5. **Main risk drivers (SHAP)** — how often each feature pushed the risk up, with a plain-English description.
+6. **Case notes** — the 20 highest-risk transactions (`REPORT_CASE_NOTES`, 1–100): why flagged, ▲ factors that raised and ▼ factors that lowered the risk, red flags in the raw data, typology meaning, next step.
+7. **Top flagged transactions**, **connected accounts** and two-way flows, **how to read this report** (risk bands with the real threshold).
+8. **Evidence integrity** — SHA-256 hash + server HMAC signature, checkable with `GET /api/reports/verify/:jobId` (FR-11).
+
+The threshold is printed only if it still matches the job's results (an admin may have changed it since).
+
+---
+
 ## 🚀 Quick Start
 
 Full instructions (Supabase, MongoDB, free LLM options for report text) are in **[SETUP_GUIDE.md](./SETUP_GUIDE.md)**.
@@ -167,6 +241,14 @@ cd frontend && cp .env.example .env && npm install && npm run dev
 Both download `HI-Small_Trans.csv` from Kaggle ([dataset](https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml);
 the 476 MB CSV is `.gitignore`d). Unzip the results into `ai-engine/saved_models/` using the folder names shown above.
 
+**Upgrading an existing installation to this version**
+
+1. Run `supabase/001_profiles.sql` again in the Supabase SQL editor (safe to re-run): new accounts now default to `analyst`.
+   Existing users keep their role.
+2. `cd backend-node && node scripts/create-demo-users.js` — adds `analyst@deepguard.demo` next to the admin and auditor demo accounts.
+3. Restart the Node backend (new routes: `GET /api/graph/account/:account`).
+4. Optional `.env` settings: `REPORT_CASE_NOTES` (default 20), `OPENAI_MODEL` (default `gpt-4o-mini`).
+
 ---
 
 ## 📋 FYP Functional Requirements — Coverage
@@ -176,27 +258,43 @@ Mapped against the 20 functional requirements of Activity #3.
 | #     | Requirement                 | Status  | Where                                                                                               |
 | ----- | --------------------------- | ------- | --------------------------------------------------------------------------------------------------- |
 | FR-1  | User Login                  | ✅ Done | `backend-node/src/routes/auth.routes.js`, Supabase Auth                                             |
-| FR-2  | Admin Login                 | ✅ Done | Same login route; role from Supabase `user_metadata.role`                                           |
+| FR-2  | Admin Login                 | ✅ Done | Same login route; role from the Supabase `profiles` table                                           |
 | FR-3  | Session Management          | ✅ Done | Supabase session + JWT, `App.jsx`                                                                   |
 | FR-4  | Logout                      | ✅ Done | `auth.routes.js` `/logout`, `Layout.jsx`                                                            |
 | FR-5  | Display Dashboard           | ✅ Done | `dashboard.routes.js`, `DashboardPage.jsx`                                                          |
 | FR-6  | Upload Transaction File     | ✅ Done | `upload.controller.js` (CSV/XLSX, 100 MB limit)                                                     |
 | FR-7  | Run Anomaly Detection       | ✅ Done | `ai-engine/main.py` — Autoencoder + XGBoost (+ Isolation Forest signal, optional GNN)               |
 | FR-8  | View Anomaly Results        | ✅ Done | `analysis.routes.js`, `AnalysisPage.jsx` (filter/search/sort/paginate)                              |
-| FR-9  | Network Graph Visualization | ✅ Done | `graph.controller.js` (`$graphLookup`), `GraphPage.jsx` (Cytoscape.js)                              |
-| FR-10 | SHAP Explainability         | ✅ Done | `shap_for_rows()` in `main.py` (exact TreeSHAP), SHAP bars in `AnalysisPage.jsx`                    |
-| FR-11 | Generate Forensic Report    | ✅ Done | `report.controller.js` (Puppeteer PDF + AI summary)                                                 |
+| FR-9  | Network Graph Visualization | ✅ Done | `graph.controller.js` (`$graphLookup`, account profile), `GraphPage.jsx` + `graphModel.js` (money path, timeline, findings) |
+| FR-10 | SHAP Explainability         | ✅ Done | `shap_for_rows()` in `main.py` (exact TreeSHAP), SHAP bars in `AnalysisPage.jsx`, drivers + case notes in the PDF (`flagReasons.js`) |
+| FR-11 | Generate Forensic Report    | ✅ Done | `report.controller.js` (Puppeteer PDF, "why flagged" findings, case notes, optional LLM narrative, signed hash) |
 | FR-12 | View Performance Analytics  | ✅ Done | `GET /dashboard/performance` → `PerformancePage.jsx` (real model metrics, operating points, system stats) |
 | FR-13 | Manage Users                | ✅ Done | `admin.routes.js` `/users*`, Users tab in `AdminPage.jsx`                                           |
 | FR-14 | Manage AI Models            | ✅ Done | `GET/PATCH /models/config` in `main.py`, AI Models tab (threshold + weights, persisted to `engine_config.json`) |
 | FR-15 | View System Logs            | ✅ Done | `/admin/logs`, System Logs tab (reuses the `Job` collection)                                        |
-| FR-16 | Export Data                 | ✅ Done | `/analysis/job/:jobId/export`, CSV/JSON buttons                                                     |
-| FR-17 | Role-Based Access Control   | ✅ Done | `requireAdmin`/`requireAuditor`, `ProtectedRoute`                                                   |
+| FR-16 | Export Data                 | ✅ Done | `/analysis/job/:jobId/export` (with `whyFlagged`), CSV/JSON buttons, trail CSV on the graph page    |
+| FR-17 | Role-Based Access Control   | ✅ Done | Permission matrix in `backend-node/src/config/permissions.js` (see below), `ProtectedRoute`         |
 | FR-18 | Bulk Processing Queue       | ✅ Done | `src/queue/uploadQueue.js` — Redis/Bull when `REDIS_URL` is reachable, otherwise in-process queue   |
 | FR-19 | Alert Notifications         | ✅ Done | Socket.IO in-dashboard + e-mail (`email.service.js`)                                                |
 | FR-20 | Data Backup and Recovery    | ✅ Done | `backup.service.js` — daily backup, 30-day retention, integrity-checked restore                     |
 
 ---
+
+### Roles and permissions (FR-17)
+
+| What                                                        | Admin | Auditor | Analyst |
+| ----------------------------------------------------------- | :---: | :-----: | :-----: |
+| Dashboard, analysis results, network graph, model metrics   |  ✅   |   ✅    |   ✅    |
+| Verify a report's evidence hash                             |  ✅   |   ✅    |   ✅    |
+| Upload a file for analysis                                  |  ✅   |   ✅    |   ❌    |
+| Generate / download the PDF forensic report                 |  ✅   |   ✅    |   ❌    |
+| Export raw data (CSV / JSON), incl. money-trail CSV         |  ✅   |   ✅    |   ❌    |
+| See every job even when `SHARED_HISTORY=false`              |  ✅   |   ❌    |   ❌    |
+| Admin panel: users & roles, model settings, logs, audit, backups | ✅ | ❌ | ❌ |
+
+New sign-ups start as **analyst** (view-only); an admin promotes them from the Admin panel. A missing or unknown role is
+treated as analyst. Upload, report generation, exports and every admin action are written to the audit log (`GET /api/admin/audit`, admin only — there is no Audit tab in the UI yet).
+The backend enforces this table on every route; the frontend copy (`frontend/src/utils/permissions.js`) only hides buttons.
 
 ## 🧰 Tech Stack
 
@@ -222,9 +320,14 @@ Checked by running the code against the **real committed model files**:
 - The notebooks themselves verify the features against brute-force loops (`T01_feature_bruteforce_check.csv`) and the GNN's
   stand-alone reload (difference < 1e-6).
 - `npm run build` (Vite) succeeds for the frontend; syntax checks pass for every changed Node file (`node --check`); `sortByTimestamp` unit-tested.
+- **This version:** the permission matrix and its middleware were unit-tested (analyst → 403 on export / report, unknown
+  permission → 500). The new report was rendered to PDF with Puppeteer from a real 1,015,669-row job in MongoDB (80 flagged)
+  and checked page by page. The money-trail model was run on a real trail (27 transfers, 6 currencies) and the graph page was
+  rendered in headless Chrome in light and dark themes with that data. The dataset exchange rates were measured from its
+  USD → X conversions (they vary by < 1 %).
 
-**Not verified here:** the full MongoDB-/Supabase-backed request flow, PDF generation (Puppeteer), LLM report text and
-e-mail (need live credentials), and the accuracy of the model on files that are not from the IBM AML data.
+**Not verified here:** the full login flow against live Supabase (the graph page was tested with a mocked session), the LLM
+narrative and e-mail (need live credentials), and the accuracy of the model on files that are not from the IBM AML data.
 
 ---
 
@@ -248,6 +351,14 @@ e-mail (need live credentials), and the accuracy of the model on files that are 
 6. **`/models/config` has no auth inside the AI Engine** — it is protected only by the Node gateway's `requireAdmin`. Do not
    expose port 8000 to the internet.
 7. **In-process queue mode** (no `REDIS_URL`) loses queued-but-not-started jobs on restart.
+8. **"Money path" shows what *can* have carried the money, not proof that it did.** Money is interchangeable: a transfer
+   that happens after the funds arrived may be paid from other funds. The time-order logic removes transfers that are
+   *impossible*, which is what makes the picture readable; the investigator still decides.
+9. **USD values use fixed exchange rates** measured from the IBM dataset. They are only for comparing and sizing; the
+   original currency is always shown next to them. A new currency without a rate is shown but not converted.
+10. **The money trail is limited to 800 transfers** around the origin (nearest and riskiest first) to keep the browser
+    responsive; the page says when it was cut.
+11. **The money-trail CSV is built in the browser**, so unlike the server exports it is not written to the audit log.
 
 ---
 

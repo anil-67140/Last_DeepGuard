@@ -1,5 +1,6 @@
 const router = require("express").Router();
 const { authenticate } = require("../middleware/auth.middleware");
+const { can } = require("../config/permissions");
 const Job = require("../models/Job.model");
 const { engineGet } = require("../services/engineInfo");
 const overviewCache = require("../services/overviewCache");
@@ -25,11 +26,12 @@ const EMPTY_TOTALS = {
 
 router.get("/overview", authenticate, async (req, res) => {
   try {
-    const cacheKey = SHARED_HISTORY ? "overview:all" : `overview:${req.userId}`;
+    const all = SHARED_HISTORY || can(req.userRole, "jobs:viewAll"); // admins always see everything
+    const cacheKey = all ? "overview:all" : `overview:${req.userId}`;
     const cached = overviewCache.get(cacheKey);
     if (cached) return res.json(cached);
 
-    const jobFilter = SHARED_HISTORY ? {} : { userId: req.userId };
+    const jobFilter = all ? {} : { userId: req.userId };
     const jobs = await Job.find(jobFilter)
       .sort({ createdAt: -1 })
       .limit(500)
@@ -56,7 +58,7 @@ router.get("/overview", authenticate, async (req, res) => {
       scoreDistribution: merged.scoreDistribution,
       insights: merged.insights,
       totals,
-      scope: SHARED_HISTORY ? "all" : "user",
+      scope: all ? "all" : "user",
       summaryPending,
     };
     // while summaries are still being built, keep the cache short so the finished numbers appear quickly

@@ -8,6 +8,11 @@ const {
   getRole,
   invalidateToken,
 } = require("../middleware/auth.middleware");
+const {
+  permissionsFor,
+  ROLE_LABELS,
+  LEAST_PRIVILEGED_ROLE,
+} = require("../config/permissions");
 
 // Login — uses a throwaway client so the shared admin client keeps its service-role token.
 router1.post("/login", async (req, res) => {
@@ -19,14 +24,19 @@ router1.post("/login", async (req, res) => {
     });
     if (error) return res.status(401).json({ error: error.message });
     const role = await getRole(data.user);
-    res.json({ user: data.user, session: data.session, role });
+    res.json({
+      user: data.user,
+      session: data.session,
+      role,
+      permissions: permissionsFor(role),
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// Register — public sign-up. The role is ALWAYS 'auditor' here; any "role" sent by the
-// client is ignored (otherwise anyone could register themselves as admin).
+// Register — public sign-up. The role is ALWAYS the read-only 'analyst' here; any "role" sent
+// by the client is ignored. An admin promotes the account to auditor/admin from the Admin panel.
 router1.post("/register", async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -52,7 +62,11 @@ router1.post("/register", async (req, res) => {
     // Save the user in the profiles table (the DB trigger normally does this already;
     // the upsert makes it work even if the trigger was not installed).
     try {
-      await upsertProfile({ id: data.user.id, email: data.user.email });
+      await upsertProfile({
+        id: data.user.id,
+        email: data.user.email,
+        role: LEAST_PRIVILEGED_ROLE,
+      });
     } catch (e) {
       console.error(
         "⚠️  Registered, but saving the profile row failed:",
@@ -61,8 +75,9 @@ router1.post("/register", async (req, res) => {
     }
     res.json({
       user: data.user,
-      role: "auditor",
-      message: "Registration successful",
+      role: LEAST_PRIVILEGED_ROLE,
+      message:
+        "Registration successful. Your account is view-only until an admin grants more access.",
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -71,7 +86,13 @@ router1.post("/register", async (req, res) => {
 
 // Who am I? — returns the authoritative role from the profiles table (used by the frontend).
 router1.get("/me", authenticate, (req, res) => {
-  res.json({ id: req.userId, email: req.user.email, role: req.userRole });
+  res.json({
+    id: req.userId,
+    email: req.user.email,
+    role: req.userRole,
+    permissions: permissionsFor(req.userRole),
+    roleDescription: ROLE_LABELS[req.userRole],
+  });
 });
 
 router1.post("/logout", async (req, res) => {

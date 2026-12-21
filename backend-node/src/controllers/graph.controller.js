@@ -90,6 +90,8 @@ const getTransactionGraph = async (req, res) => {
         toBank: tx.toBank,
         amount: tx.amountPaid,
         currency: tx.paymentCurrency,
+        amountReceived: tx.amountReceived,
+        receivingCurrency: tx.receivingCurrency,
         format: tx.paymentFormat,
         timestamp: tx.timestamp,
         riskScore: tx.riskScore,
@@ -163,4 +165,105 @@ const getJobNetworks = async (req, res) => {
   }
 };
 
-module.exports = { getTransactionGraph, getJobNetworks };
+/**
+ * GET /api/graph/account/:account?jobId=...
+ * Whole-file context for one account (not just the part visible in the trail): how much it sent and
+ * received per currency, how many of its transactions were flagged, how many counterparties it has
+ * and when it was active. Uses the { account, toAccount } and { toAccount } indexes.
+ */
+const getAccountProfile = async (req, res) => {
+  try {
+    const account = String(req.params.account);
+    const jobId =
+      typeof req.query.jobId === "string" ? req.query.jobId : undefined;
+    if (!jobId) return res.status(400).json({ error: "jobId is required" });
+
+    const side = (field, other) =>
+      Transaction.aggregate([
+        { $match: { [field]: account, jobId } },
+        {
+          $facet: {
+            summary: [
+              {
+                $group: {
+                  _id: null,
+                  count: { $sum: 1 },
+                  flagged: { $sum: { $cond: ["$isFraud", 1, 0] } },
+                  selfCount: {
+                    $sum: { $cond: [{ $eq: ["$account", "$toAccount"] }, 1, 0] },
+                  },
+                  maxRisk: { $max: "$riskScore" },
+                  first: { $min: "$timestamp" },
+                  last: { $max: "$timestamp" },
+                  parties: { $addToSet: "$" + other },
+                },
+              },
+              {
+                $project: {
+                  _id: 0,
+                  count: 1,
+                  flagged: 1,
+                  selfCount: 1,
+                  maxRisk: 1,
+                  first: 1,
+                  last: 1,
+                  counterparties: { $size: "$parties" },
+                },
+              },
+            ],
+            byCurrency: [
+              {
+                $group: {
+                  _id:
+                    field === "account"
+                      ? "$paymentCurrency"
+                      : "$receivingCurrency",
+                  amount: {
+                    $sum:
+                      field === "account" ? "$amountPaid" : "$amountReceived",
+                  },
+                  count: { $sum: 1 },
+                },
+              },
+              { $sort: { count: -1 } },
+              { $limit: 6 },
+            ],
+            formats: [
+              { $group: { _id: "$paymentFormat", count: { $sum: 1 } } },
+              { $sort: { count: -1 } },
+              { $limit: 5 },
+            ],
+            categories: [
+              { $match: { isFraud: true } },
+              { $group: { _id: "$fraudCategory", count: { $sum: 1 } } },
+              { $sort: { count: -1 } },
+            ],
+          },
+        },
+      ]).allowDiskUse(true);
+
+    const [[out], [inn]] = await Promise.all([
+      side("account", "toAccount"),
+      side("toAccount", "account"),
+    ]);
+    const pack = (f) => ({
+      ...(f.summary[0] || { count: 0, flagged: 0, counterparties: 0 }),
+      byCurrency: f.byCurrency.map((c) => ({
+        currency: c._id,
+        amount: c.amount,
+        count: c.count,
+      })),
+      formats: f.formats.map((x) => ({ format: x._id, count: x.count })),
+      categories: f.categories.map((x) => ({
+        category: x._id,
+        count: x.count,
+      })),
+    });
+    res.json({ account, jobId, sent: pack(out), received: pack(inn) });
+  } catch (err) {
+    console.error("Account profile error:", err);
+    res.status(500).json({ error: err.message });
+  }
+};
+
+module.exports = { getTransactionGraph, getJobNetworks, getAccountProfile };

@@ -1,8 +1,17 @@
-const router = require('express').Router();
-const { authenticate } = require('../middleware/auth.middleware');
-const { getTransactionGraph, getJobNetworks } = require('../controllers/graph.controller');
+const router = require("express").Router();
+const {
+  authenticate,
+  requirePermission,
+} = require("../middleware/auth.middleware");
+const {
+  getTransactionGraph,
+  getJobNetworks,
+  getAccountProfile,
+} = require("../controllers/graph.controller");
 
-router.get('/transaction/:transactionId', authenticate, getTransactionGraph);
-router.get('/job/:jobId/networks', authenticate, getJobNetworks);
+const canView = requirePermission("results:view");
+router.get("/transaction/:transactionId", authenticate, canView, getTransactionGraph);
+router.get("/job/:jobId/networks", authenticate, canView, getJobNetworks);
+router.get("/account/:account", authenticate, canView, getAccountProfile);
 
 module.exports = router;

@@ -33,6 +33,10 @@ const INSERT_CHUNK = parseInt(process.env.INSERT_CHUNK || "10000", 10);
 // Shared history: every signed-in user can see the analyses done so far (the analysis / graph / report routes
 // already work that way). Set SHARED_HISTORY=false in .env to restrict jobs to the account that uploaded them.
 const SHARED_HISTORY = process.env.SHARED_HISTORY !== "false";
+const { can } = require("../config/permissions");
+// Admins always see every job; others follow SHARED_HISTORY.
+const seesAllJobs = (req) =>
+  SHARED_HISTORY || can(req.userRole, "jobs:viewAll");
 
 // Dedicated axios client for the AI Engine with HTTP keep-alive DISABLED.
 // WHY: between batches this process does heavy synchronous work (building 20k documents + Mongo insertMany), which blocks
@@ -844,7 +848,7 @@ const getJobStatus = async (req, res) => {
     // Previously restricted to the uploader, so older jobs (uploaded under another account) 404'd and the
     // Analysis page fell back to demo data when opened from the Dashboard.
     const job = await Job.findOne(
-      SHARED_HISTORY ? { jobId } : { jobId, userId: req.userId },
+      seesAllJobs(req) ? { jobId } : { jobId, userId: req.userId },
     ).select("-summary");
     if (!job) return res.status(404).json({ error: "Job not found" });
     res.json(job);
@@ -858,7 +862,7 @@ const getJobStatus = async (req, res) => {
  */
 const getUserJobs = async (req, res) => {
   try {
-    const jobs = await Job.find(SHARED_HISTORY ? {} : { userId: req.userId })
+    const jobs = await Job.find(seesAllJobs(req) ? {} : { userId: req.userId })
       .sort({ createdAt: -1 })
       .limit(20)
       .select("-__v -summary");

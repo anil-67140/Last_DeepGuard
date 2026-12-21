@@ -1,4 +1,9 @@
 const { createClient } = require("@supabase/supabase-js");
+const {
+  can,
+  requirePermission,
+  LEAST_PRIVILEGED_ROLE,
+} = require("../config/permissions");
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
@@ -43,13 +48,13 @@ const warnMissingTable = (error) => {
   console.error(
     `❌ Could not use the Supabase "profiles" table: ${error.message}\n` +
       "   → Run supabase/001_profiles.sql in Supabase Dashboard → SQL Editor. " +
-      'Until then every user is treated as "auditor".',
+      `Until then every user is treated as "${LEAST_PRIVILEGED_ROLE}" (read-only).`,
   );
 };
 
 /**
  * Create/update a user's row in public.profiles.
- * `role` is optional: when omitted, an existing row keeps its role and a new row gets 'auditor'.
+ * `role` is optional: when omitted, an existing row keeps its role and a new row gets the table default.
  */
 async function upsertProfile({ id, email, role, full_name }) {
   const row = { id, email, updated_at: new Date().toISOString() };
@@ -65,7 +70,7 @@ async function upsertProfile({ id, email, role, full_name }) {
   return data;
 }
 
-/** Read the role from public.profiles (creates an 'auditor' row if the user has none yet). */
+/** Read the role from public.profiles (creates a least-privileged row if the user has none yet). */
 async function getRole(user) {
   const cached = roleCache.get(user.id);
   if (cached && cached.expires > Date.now()) return cached.role;
@@ -80,14 +85,18 @@ async function getRole(user) {
 
     let role = data?.role;
     if (!role) {
-      const created = await upsertProfile({ id: user.id, email: user.email }); // self-heal
+      const created = await upsertProfile({
+        id: user.id,
+        email: user.email,
+        role: LEAST_PRIVILEGED_ROLE,
+      }); // self-heal: a user with no profile row gets the read-only role
       role = created.role;
     }
     roleCache.set(user.id, { role, expires: Date.now() + ROLE_TTL_MS });
     return role;
   } catch (err) {
     warnMissingTable(err);
-    return "auditor"; // fail closed: never fall back to user-editable metadata
+    return LEAST_PRIVILEGED_ROLE; // fail closed: never fall back to user-editable metadata
   }
 }
 
@@ -162,7 +171,8 @@ const authenticate = async (req, res, next) => {
 
     req.user = user;
     req.userId = user.id;
-    req.userRole = await getRole(user); // from the profiles table
+    const role = await getRole(user); // from the profiles table
+    req.userRole = VALID_ROLES.includes(role) ? role : LEAST_PRIVILEGED_ROLE;
 
     next();
   } catch (err) {
@@ -170,31 +180,24 @@ const authenticate = async (req, res, next) => {
   }
 };
 
-/**
- * Require admin role
- */
-const requireAdmin = (req, res, next) => {
-  if (req.userRole !== "admin") {
-    return res.status(403).json({ error: "Admin access required" });
-  }
-  next();
-};
+// Kept for existing routes; both go through the permission matrix in config/permissions.js.
+const requireAdmin = (req, res, next) =>
+  req.userRole === "admin"
+    ? next()
+    : res.status(403).json({ error: "Admin access required" });
 
-/**
- * Require auditor or admin role
- */
-const requireAuditor = (req, res, next) => {
-  if (!["admin", "auditor"].includes(req.userRole)) {
-    return res.status(403).json({ error: "Auditor access required" });
-  }
-  next();
-};
+const requireAuditor = (req, res, next) =>
+  can(req.userRole, "analysis:upload")
+    ? next()
+    : res.status(403).json({ error: "Auditor or admin access required" });
 
 module.exports = {
   authenticate,
   verifyToken,
   requireAdmin,
   requireAuditor,
+  requirePermission,
+  can,
   supabase,
   createAuthClient,
   upsertProfile,

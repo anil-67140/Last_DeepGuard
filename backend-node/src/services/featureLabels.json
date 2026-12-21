@@ -1,0 +1,295 @@
+{
+  "_note": "Generated from frontend/src/utils/featureLabels.js — keep the two in sync.",
+  "groups": {
+    "amount": "Amount",
+    "timing": "Timing",
+    "route": "Route & payment type",
+    "sender": "Sender behaviour",
+    "receiver": "Receiver behaviour",
+    "flow": "Money-flow pattern",
+    "velocity": "Velocity (1h / 24h)",
+    "anomaly": "Autoencoder anomaly"
+  },
+  "features": {
+    "Log_Amount_Paid": {
+      "group": "amount",
+      "label": "Amount sent",
+      "desc": "Size of the amount paid (log scale). Very large or unusual amounts are riskier."
+    },
+    "Log_Amount_Recv": {
+      "group": "amount",
+      "label": "Amount received",
+      "desc": "Size of the amount received (log scale)."
+    },
+    "Log_Amount_Ratio": {
+      "group": "amount",
+      "label": "Sent vs received gap",
+      "desc": "How different the amount sent is from the amount received. A big gap can mean a hidden fee, conversion or layering."
+    },
+    "Is_Round_Amount": {
+      "group": "amount",
+      "label": "Round-number amount",
+      "desc": "Exact round amounts (e.g. 10,000) are more common in structured transfers."
+    },
+    "Hour": {
+      "group": "timing",
+      "label": "Hour of day",
+      "desc": "The hour the transfer happened."
+    },
+    "DayOfWeek": {
+      "group": "timing",
+      "label": "Day of week",
+      "desc": "The weekday of the transfer."
+    },
+    "Is_Night": {
+      "group": "timing",
+      "label": "Night-time transfer",
+      "desc": "Transfers made at night are less typical for normal business activity."
+    },
+    "Is_Self_Transfer": {
+      "group": "route",
+      "label": "Self-transfer",
+      "desc": "Sender and receiver are the same account."
+    },
+    "Is_Cross_Bank": {
+      "group": "route",
+      "label": "Cross-bank transfer",
+      "desc": "Money moved between two different banks."
+    },
+    "Is_Cross_Currency": {
+      "group": "route",
+      "label": "Currency conversion",
+      "desc": "Paid in one currency and received in another."
+    },
+    "Payment_Format_enc": {
+      "group": "route",
+      "label": "Payment method",
+      "desc": "How the payment was made (wire, ACH, bitcoin, cheque …). Some methods are riskier."
+    },
+    "Payment_Currency_enc": {
+      "group": "route",
+      "label": "Currency sent",
+      "desc": "Currency the sender paid in."
+    },
+    "Receiving_Currency_enc": {
+      "group": "route",
+      "label": "Currency received",
+      "desc": "Currency the receiver was paid in."
+    },
+    "S_out_n": {
+      "group": "sender",
+      "label": "Sender's outgoing history",
+      "desc": "How many outgoing transfers this sender has made so far."
+    },
+    "S_amt_vs_avg": {
+      "group": "sender",
+      "label": "Amount vs sender's usual",
+      "desc": "How this amount compares with what this sender normally sends."
+    },
+    "S_dt_prev": {
+      "group": "sender",
+      "label": "Time since sender's last transfer",
+      "desc": "A very short gap means rapid-fire activity."
+    },
+    "Pair_n": {
+      "group": "sender",
+      "label": "Earlier transfers on this pair",
+      "desc": "How often this exact sender → receiver pair has transacted before. New pairs are riskier."
+    },
+    "S_uniq_recv": {
+      "group": "sender",
+      "label": "Distinct receivers paid",
+      "desc": "Number of different accounts the sender has paid (fan-out)."
+    },
+    "S_new_recv_rate": {
+      "group": "sender",
+      "label": "Rate of brand-new receivers",
+      "desc": "Share of the sender’s payments going to accounts it has never paid before."
+    },
+    "S_same_hour": {
+      "group": "sender",
+      "label": "Sender transfers in same hour",
+      "desc": "Other transfers by the sender within the same hour."
+    },
+    "S_same_day": {
+      "group": "sender",
+      "label": "Sender transfers on same day",
+      "desc": "Other transfers by the sender on the same day."
+    },
+    "S_same_amt": {
+      "group": "sender",
+      "label": "Repeated identical amount",
+      "desc": "The sender has sent exactly this amount before (possible structuring)."
+    },
+    "R_in_n": {
+      "group": "receiver",
+      "label": "Receiver's incoming history",
+      "desc": "How many incoming transfers this receiver has had so far."
+    },
+    "R_dt_prev": {
+      "group": "receiver",
+      "label": "Time since receiver's last incoming",
+      "desc": "A very short gap means money is arriving rapidly."
+    },
+    "R_uniq_send": {
+      "group": "receiver",
+      "label": "Distinct senders paying receiver",
+      "desc": "Number of different accounts paying the receiver (fan-in)."
+    },
+    "R_same_hour": {
+      "group": "receiver",
+      "label": "Receiver transfers in same hour",
+      "desc": "Other incoming transfers within the same hour."
+    },
+    "R_same_day": {
+      "group": "receiver",
+      "label": "Receiver transfers on same day",
+      "desc": "Other incoming transfers on the same day."
+    },
+    "R_amt_vs_avg": {
+      "group": "receiver",
+      "label": "Amount vs receiver's usual",
+      "desc": "How this amount compares with what this receiver normally gets."
+    },
+    "S_prior_in_n": {
+      "group": "flow",
+      "label": "Sender previously received money",
+      "desc": "Number of earlier incoming transfers to the sender (money in → money out)."
+    },
+    "S_prior_in_amt": {
+      "group": "flow",
+      "label": "Amount previously received by sender",
+      "desc": "Total the sender received earlier."
+    },
+    "S_passthru": {
+      "group": "flow",
+      "label": "Sender pass-through",
+      "desc": "Sender receives money and quickly sends it on — a classic layering signal."
+    },
+    "R_prior_out_n": {
+      "group": "flow",
+      "label": "Receiver previously sent money",
+      "desc": "Number of earlier outgoing transfers by the receiver."
+    },
+    "R_prior_out_amt": {
+      "group": "flow",
+      "label": "Amount previously sent by receiver",
+      "desc": "Total the receiver sent earlier."
+    },
+    "R_prior_in_amt": {
+      "group": "flow",
+      "label": "Amount previously received by receiver",
+      "desc": "Total the receiver received earlier."
+    },
+    "R_out_in_ratio": {
+      "group": "flow",
+      "label": "Receiver out/in ratio",
+      "desc": "Money leaving vs entering the receiver. Near 1 means funds are just passing through."
+    },
+    "S_out_cnt_1h": {
+      "group": "velocity",
+      "label": "Sender outgoing (last hour)",
+      "desc": "Number of transfers the sender made in the previous hour."
+    },
+    "S_out_cnt_24h": {
+      "group": "velocity",
+      "label": "Sender outgoing (last 24 h)",
+      "desc": "Number of transfers the sender made in the previous 24 hours."
+    },
+    "S_out_amt_24h": {
+      "group": "velocity",
+      "label": "Sender outgoing amount (24 h)",
+      "desc": "Total amount the sender moved out in the previous 24 hours."
+    },
+    "R_in_cnt_1h": {
+      "group": "velocity",
+      "label": "Receiver incoming (last hour)",
+      "desc": "Number of transfers the receiver got in the previous hour."
+    },
+    "R_in_cnt_24h": {
+      "group": "velocity",
+      "label": "Receiver incoming (last 24 h)",
+      "desc": "Number of transfers the receiver got in the previous 24 hours."
+    },
+    "R_in_amt_24h": {
+      "group": "velocity",
+      "label": "Receiver incoming amount (24 h)",
+      "desc": "Total amount the receiver got in the previous 24 hours."
+    },
+    "S_in_cnt_1h": {
+      "group": "velocity",
+      "label": "Sender incoming (last hour)",
+      "desc": "Transfers received by the sender in the previous hour."
+    },
+    "S_in_cnt_24h": {
+      "group": "velocity",
+      "label": "Sender incoming (last 24 h)",
+      "desc": "Transfers received by the sender in the previous 24 hours."
+    },
+    "S_in_amt_24h": {
+      "group": "velocity",
+      "label": "Sender incoming amount (24 h)",
+      "desc": "Amount received by the sender in the previous 24 hours."
+    },
+    "R_out_cnt_1h": {
+      "group": "velocity",
+      "label": "Receiver outgoing (last hour)",
+      "desc": "Transfers sent by the receiver in the previous hour."
+    },
+    "R_out_cnt_24h": {
+      "group": "velocity",
+      "label": "Receiver outgoing (last 24 h)",
+      "desc": "Transfers sent by the receiver in the previous 24 hours."
+    },
+    "R_out_amt_24h": {
+      "group": "velocity",
+      "label": "Receiver outgoing amount (24 h)",
+      "desc": "Amount sent by the receiver in the previous 24 hours."
+    },
+    "AE_err": {
+      "group": "anomaly",
+      "label": "Autoencoder surprise",
+      "desc": "How badly the Autoencoder could rebuild this transaction. High = unlike normal traffic."
+    },
+    "AE_z0": {
+      "group": "anomaly",
+      "label": "Autoencoder pattern 1",
+      "desc": "One of 8 hidden “behaviour fingerprint” values learned by the Autoencoder."
+    },
+    "AE_z1": {
+      "group": "anomaly",
+      "label": "Autoencoder pattern 2",
+      "desc": "One of 8 hidden “behaviour fingerprint” values learned by the Autoencoder."
+    },
+    "AE_z2": {
+      "group": "anomaly",
+      "label": "Autoencoder pattern 3",
+      "desc": "One of 8 hidden “behaviour fingerprint” values learned by the Autoencoder."
+    },
+    "AE_z3": {
+      "group": "anomaly",
+      "label": "Autoencoder pattern 4",
+      "desc": "One of 8 hidden “behaviour fingerprint” values learned by the Autoencoder."
+    },
+    "AE_z4": {
+      "group": "anomaly",
+      "label": "Autoencoder pattern 5",
+      "desc": "One of 8 hidden “behaviour fingerprint” values learned by the Autoencoder."
+    },
+    "AE_z5": {
+      "group": "anomaly",
+      "label": "Autoencoder pattern 6",
+      "desc": "One of 8 hidden “behaviour fingerprint” values learned by the Autoencoder."
+    },
+    "AE_z6": {
+      "group": "anomaly",
+      "label": "Autoencoder pattern 7",
+      "desc": "One of 8 hidden “behaviour fingerprint” values learned by the Autoencoder."
+    },
+    "AE_z7": {
+      "group": "anomaly",
+      "label": "Autoencoder pattern 8",
+      "desc": "One of 8 hidden “behaviour fingerprint” values learned by the Autoencoder."
+    }
+  }
+}

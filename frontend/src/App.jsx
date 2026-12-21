@@ -3,6 +3,7 @@ import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { supabase, fetchRole } from "./utils/api";
 import { setUser, clearUser, setAuthReady, store } from "./store";
+import { can } from "./utils/permissions";
 
 import Layout from "./components/Layout";
 import { PageLoader } from "./components/ui";
@@ -19,7 +20,7 @@ const {
   AdminPage,
 } = pages;
 
-function ProtectedRoute({ children, adminOnly = false, auditorOnly = false }) {
+function ProtectedRoute({ children, adminOnly = false, permission = null }) {
   const { user, role, ready } = useSelector((s) => s.auth);
   // Wait for the stored session to be restored before deciding — otherwise every page refresh
   // redirects to /login (and /admin to /dashboard) before the user/role have loaded.
@@ -27,8 +28,8 @@ function ProtectedRoute({ children, adminOnly = false, auditorOnly = false }) {
   if (!user) return <Navigate to="/login" replace />;
   if (adminOnly && role !== "admin")
     return <Navigate to="/dashboard" replace />;
-  // FR-17: Analysts are view-only
-  if (auditorOnly && !["admin", "auditor"].includes(role))
+  // FR-17: each role only reaches the pages its permissions allow
+  if (permission && !can(role, permission))
     return <Navigate to="/dashboard" replace />;
   return children;
 }
@@ -130,7 +131,7 @@ export default function App() {
           <Route
             path="upload"
             element={
-              <ProtectedRoute auditorOnly>
+              <ProtectedRoute permission="analysis:upload">
                 <UploadPage />
               </ProtectedRoute>
             }

@@ -5,6 +5,14 @@ const crypto = require("crypto");
 const axios = require("axios");
 const Transaction = require("../models/Transaction.model");
 const Job = require("../models/Job.model");
+const { can } = require("../config/permissions");
+const { engineGet } = require("../services/engineInfo");
+const {
+  categoryMeaning,
+  explainTransaction,
+  loadFlagEvidence,
+  summarizeJob,
+} = require("../services/flagReasons");
 
 const SHARED_HISTORY = process.env.SHARED_HISTORY !== "false";
 
@@ -20,7 +28,12 @@ const esc = (v) =>
   );
 const money = (n) =>
   (Number(n) || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
-const pct = (a, b) => (b > 0 ? ((a / b) * 100).toFixed(1) : "0.0");
+// Small shares keep their significant digits (80 of 1,015,669 is 0.0079%, not "0.0%").
+const pct = (a, b) => {
+  if (!(b > 0) || !a) return "0.0";
+  const v = (a / b) * 100;
+  return v >= 0.1 ? v.toFixed(1) : String(Number(v.toPrecision(2)));
+};
 
 // HMAC key: a server-side secret, so a signature can't be forged by someone who can only edit the DB.
 const SIGNING_KEY =
@@ -41,107 +54,137 @@ const exclusive = (fn) => {
   return run;
 };
 
+// How many of the highest-risk flagged transactions get a full "why flagged" case note.
+const CASE_NOTES = Math.min(
+  Math.max(parseInt(process.env.REPORT_CASE_NOTES, 10) || 20, 1),
+  100,
+);
+
 const REPORTS_DIR = path.join(__dirname, "../../reports");
 if (!fs.existsSync(REPORTS_DIR)) fs.mkdirSync(REPORTS_DIR, { recursive: true });
 
 // ─────────────────────────────────────────────
-// FREE AI: Groq (free tier) or Ollama (local)
-// Falls back gracefully if unavailable
+// Optional LLM narrative: Groq (free tier), Ollama (local) or OpenAI.
+// It is only given the verified findings below and asked to explain them, so it can't
+// invent numbers. Returns null when no LLM is configured/available — the report's
+// "Why were these transactions flagged?" section is rule-based and always present.
 // ─────────────────────────────────────────────
-async function generateAISummary(jobSummary, topFrauds) {
-  const prompt = `You are a financial forensics AI assistant. Write a professional, concise audit summary (150 words max) for the following fraud detection results:
+async function generateAISummary(job, summary, caseNotes) {
+  const examples = caseNotes
+    .slice(0, 5)
+    .map(
+      (c) =>
+        `- ${c.transactionId}: ${c.riskLevel}, ${c.riskScore.toFixed(1)}/100, "${c.category}". ${c.why} ${c.facts.join(" ")}`,
+    )
+    .join("\n");
+  const prompt = `You are a financial forensics assistant writing for a bank's audit team.
+Using ONLY the facts below (do not invent numbers, accounts or causes), write a concise narrative (max 170 words, 2 short paragraphs, no headings, no bullet points):
+paragraph 1 — what was found and WHY the transactions were flagged (the main patterns and model drivers, in plain language);
+paragraph 2 — what the auditor should do next.
 
-Total Transactions: ${jobSummary.totalTransactions}
-Flagged as Fraud: ${jobSummary.flaggedCount} (${pct(jobSummary.flaggedCount, jobSummary.totalTransactions)}%)
-Critical Risk: ${jobSummary.criticalCount}
-Average Risk Score: ${jobSummary.averageRiskScore}/100
+File: ${job.originalName}
+Overall risk rating: ${summary.rating}
+Findings:
+${summary.findings.map((f) => `- ${f}`).join("\n")}
+Highest-risk examples:
+${examples || "- none"}
+Recommendation: ${summary.recommendation}`;
 
-Top Fraud Categories: ${topFrauds.map((f) => f.fraudCategory).join(", ")}
+  const providers = [];
+  if (process.env.GROQ_API_KEY)
+    providers.push([
+      "Groq",
+      async () =>
+        (
+          await axios.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            {
+              model: process.env.GROQ_MODEL || "llama-3.1-8b-instant",
+              messages: [{ role: "user", content: prompt }],
+              max_tokens: 320,
+              temperature: 0.2,
+            },
+            {
+              headers: {
+                Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+                "Content-Type": "application/json",
+              },
+              timeout: 30000,
+            },
+          )
+        ).data.choices[0].message.content,
+    ]);
+  if (process.env.OLLAMA_URL)
+    providers.push([
+      "Ollama",
+      async () =>
+        (
+          await axios.post(
+            `${process.env.OLLAMA_URL}/api/generate`,
+            {
+              model: process.env.OLLAMA_MODEL || "llama3",
+              prompt,
+              stream: false,
+              options: { num_predict: 320, temperature: 0.2 },
+            },
+            { timeout: 60000 },
+          )
+        ).data.response,
+    ]);
+  if (process.env.OPENAI_API_KEY)
+    providers.push([
+      "OpenAI",
+      async () =>
+        (
+          await axios.post(
+            "https://api.openai.com/v1/chat/completions",
+            {
+              model: process.env.OPENAI_MODEL || "gpt-4o-mini",
+              messages: [{ role: "user", content: prompt }],
+              max_tokens: 320,
+              temperature: 0.2,
+            },
+            {
+              headers: {
+                Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+                "Content-Type": "application/json",
+              },
+              timeout: 30000,
+            },
+          )
+        ).data.choices[0].message.content,
+    ]);
 
-Write a professional forensic audit summary with key findings and recommendations.`;
-
-  // Option 1: Groq (FREE — fastest)
-  if (process.env.GROQ_API_KEY) {
+  for (const [name, call] of providers) {
     try {
-      const response = await axios.post(
-        "https://api.groq.com/openai/v1/chat/completions",
-        {
-          model: process.env.GROQ_MODEL || "llama-3.1-8b-instant",
-          messages: [{ role: "user", content: prompt }],
-          max_tokens: 250,
-          temperature: 0.3,
-        },
-        {
-          headers: {
-            Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
-            "Content-Type": "application/json",
-          },
-          timeout: 30000,
-        },
-      );
-      return response.data.choices[0].message.content;
+      const text = String((await call()) || "").trim();
+      if (text) return { text, source: name };
     } catch (err) {
-      console.warn("Groq API failed:", err.message);
+      console.warn(`${name} summary failed:`, err.message);
     }
   }
+  return null;
+}
 
-  // Option 2: Ollama (local, completely free)
-  if (process.env.OLLAMA_URL) {
-    try {
-      const response = await axios.post(
-        `${process.env.OLLAMA_URL}/api/generate`,
-        {
-          model: process.env.OLLAMA_MODEL || "llama3",
-          prompt,
-          stream: false,
-          options: { num_predict: 250, temperature: 0.3 },
-        },
-        { timeout: 60000 },
-      );
-      return response.data.response;
-    } catch (err) {
-      console.warn("Ollama failed:", err.message);
-    }
+/** Alert threshold (0-100) the job was scored with, or null if it can't be stated reliably. */
+async function getThresholdPct(jobId, evidence) {
+  try {
+    const info = await engineGet("/models/info", { timeoutMs: 4000 });
+    const thr = Number(info?.metadata?.ensemble_threshold);
+    if (!Number.isFinite(thr)) return null;
+    const pctThr = thr * 100;
+    // The admin can change the threshold later: only quote it if it still matches this job's results.
+    const minFlagged = evidence.patterns?.minScore;
+    if (minFlagged != null && minFlagged < pctThr - 0.05) return null;
+    const topClean = await Transaction.findOne({ jobId, isFraud: false })
+      .sort({ riskScore: -1 })
+      .select("riskScore")
+      .lean();
+    if (topClean && topClean.riskScore >= pctThr + 0.05) return null;
+    return pctThr;
+  } catch {
+    return null; // engine offline — the report simply doesn't quote a number
   }
-
-  // Option 3: OpenAI (paid, optional)
-  if (process.env.OPENAI_API_KEY) {
-    try {
-      const response = await axios.post(
-        "https://api.openai.com/v1/chat/completions",
-        {
-          model: "gpt-3.5-turbo",
-          messages: [{ role: "user", content: prompt }],
-          max_tokens: 250,
-          temperature: 0.3,
-        },
-        {
-          headers: {
-            Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
-            "Content-Type": "application/json",
-          },
-        },
-      );
-      return response.data.choices[0].message.content;
-    } catch (err) {
-      console.warn("OpenAI failed:", err.message);
-    }
-  }
-
-  // Fallback: rule-based summary
-  const riskRating =
-    jobSummary.averageRiskScore > 60
-      ? "HIGH"
-      : jobSummary.averageRiskScore > 30
-        ? "MEDIUM"
-        : "LOW";
-  return `FORENSIC AUDIT SUMMARY — DeepGuard AI Analysis
-
-Overall Risk Rating: ${riskRating}
-
-This analysis examined ${jobSummary.totalTransactions.toLocaleString()} financial transactions. ${jobSummary.flaggedCount} transactions (${((jobSummary.flaggedCount / Math.max(jobSummary.totalTransactions, 1)) * 100).toFixed(1)}%) were flagged as potentially fraudulent, with ${jobSummary.criticalCount} classified as critical risk.
-
-${jobSummary.flaggedCount > 0 ? "The flagged transactions, their risk scores, the model features that drove each decision (SHAP) and the accounts they connect are listed in the sections below." : "No transaction exceeded the fraud threshold in this batch."}\n\nRecommendation: ${jobSummary.criticalCount > 0 ? "investigate all critical-risk transactions first. Use the interactive network view in DeepGuard to trace connected accounts." : "review the highest-scoring transactions listed below; no critical-risk items were found."}\n\nThis report was generated by DeepGuard AI (Autoencoder + XGBoost detector with an Isolation Forest anomaly signal) with SHAP explainability.`;
 }
 
 /**
@@ -180,16 +223,12 @@ function computeEvidenceHash(job, topFrauds) {
 }
 
 /**
- * Build HTML report template
+ * Build the report's HTML. Everything that came from the uploaded file is escaped.
+ *
+ * extras: { summary, caseNotes, evidence, thresholdPct, narrative, accounts, reciprocal,
+ *           signature, generatedAtIso, generatedBy }
  */
-function buildReportHTML(
-  job,
-  categoryCounts,
-  aiSummary,
-  topFrauds,
-  evidenceHash,
-  extras = {},
-) {
+function buildReportHTML(job, categoryCounts, topFrauds, evidenceHash, extras = {}) {
   const date = new Date().toLocaleDateString("en-US", {
     year: "numeric",
     month: "long",
@@ -197,22 +236,98 @@ function buildReportHTML(
     hour: "2-digit",
     minute: "2-digit",
   });
+  const summary = extras.summary || { rating: "—", findings: [], recommendation: "" };
+  const caseNotes = extras.caseNotes || [];
+  const evidence = extras.evidence || { topDrivers: [], explainedCount: 0 };
+  const thr = extras.thresholdPct;
+  const lvlClass = (l) => esc(String(l || "low").toLowerCase());
 
+  // ── 1. Why flagged: findings ──
+  const findingsHtml = summary.findings.length
+    ? `<ol class="findings">${summary.findings.map((f) => `<li>${esc(f)}</li>`).join("")}</ol>`
+    : "";
+
+  // ── 2. Typologies, with what each one means ──
   const categoryRows = categoryCounts
     .map(
       ({ _id: cat, count }) => `
       <tr>
-        <td>${esc(cat)}</td>
-        <td>${count}</td>
+        <td><strong>${esc(cat)}</strong></td>
+        <td>${count.toLocaleString()}</td>
         <td>${pct(count, job.flaggedCount)}%</td>
+        <td class="muted">${esc(categoryMeaning(cat))}</td>
       </tr>`,
     )
     .join("");
 
+  // ── 3. Risk drivers across ALL flagged transactions (signed SHAP) ──
+  const explained = evidence.explainedCount || 0;
+  const maxCount = evidence.topDrivers[0]?.count || 1;
+  const driverBars =
+    evidence.topDrivers
+      .map(
+        (d) => `
+      <div class="driver">
+        <div class="driver-head">
+          <span><strong>${esc(d.label)}</strong> <span class="muted">· ${esc(d.groupLabel)}</span></span>
+          <span>${pct(d.count, explained)}% of flagged</span>
+        </div>
+        <div class="bar"><div style="width:${((d.count / maxCount) * 100).toFixed(1)}%"></div></div>
+        ${d.desc ? `<div class="muted small">${esc(d.desc)}</div>` : ""}
+      </div>`,
+      )
+      .join("") ||
+    `<p class="muted">No per-feature explanation was stored for this analysis.</p>`;
+
+  // ── 4. Case notes: why each top transaction was flagged ──
+  const caseHtml = caseNotes
+    .map(
+      (c, i) => `
+    <div class="case case-${lvlClass(c.riskLevel)}">
+      <div class="case-head">
+        <div><span class="case-no">#${i + 1}</span> <span class="mono">${esc(c.transactionId)}</span></div>
+        <div>
+          <span class="badge badge-${lvlClass(c.riskLevel)}">${esc(c.riskLevel)} · ${c.riskScore.toFixed(1)}/100</span>
+          <span class="badge badge-cat">${esc(c.category)}</span>
+        </div>
+      </div>
+      <div class="case-meta">
+        ${esc(c.tx.account) || "—"} → ${esc(c.tx.toAccount) || "—"} ·
+        ${money(c.tx.amountPaid)} ${esc(c.tx.paymentCurrency)} via ${esc(c.tx.paymentFormat) || "—"}
+        ${c.tx.timestamp ? ` · ${esc(new Date(c.tx.timestamp).toISOString().replace("T", " ").slice(0, 16))} UTC` : ""}
+      </div>
+      <p class="case-why"><strong>Why flagged:</strong> ${esc(c.why)}</p>
+      ${
+        c.drivers.length
+          ? `<ul class="case-list">${c.drivers
+              .map(
+                (d) =>
+                  `<li><span class="up">${c.directional ? "▲ raised risk" : "● key factor"}</span> <strong>${esc(d.display)}</strong>${d.desc ? ` — ${esc(d.desc)}` : ""}</li>`,
+              )
+              .join("")}${c.mitigators
+              .map(
+                (d) => `<li><span class="down">▼ lowered risk</span> <strong>${esc(d.display)}</strong></li>`,
+              )
+              .join("")}</ul>`
+          : ""
+      }
+      ${
+        c.facts.length
+          ? `<p class="case-facts"><strong>Red flags in the data:</strong> ${c.facts.map(esc).join(" ")}</p>`
+          : ""
+      }
+      <p class="case-cat"><strong>Typology:</strong> ${esc(c.categoryMeaning)}</p>
+      <p class="case-next"><strong>Next step:</strong> ${esc(c.nextStep)}</p>
+    </div>`,
+    )
+    .join("");
+
+  // ── 5. Top-50 table, with the main driver for each row ──
   const transactionRows = topFrauds
     .slice(0, 50)
-    .map(
-      (tx, i) => `
+    .map((tx, i) => {
+      const e = explainTransaction(tx, thr);
+      return `
     <tr class="${tx.riskLevel === "Critical" ? "critical" : tx.riskLevel === "High" ? "high" : ""}">
       <td>${i + 1}</td>
       <td class="mono">${esc(tx.transactionId)}</td>
@@ -220,57 +335,14 @@ function buildReportHTML(
       <td class="mono">${esc(tx.toAccount) || "—"}</td>
       <td>${money(tx.amountPaid)} ${esc(tx.paymentCurrency)}</td>
       <td>${esc(tx.paymentFormat) || "—"}</td>
-      <td>
-        <span class="badge badge-${esc(tx.riskLevel).toLowerCase()}">
-          ${(tx.riskScore || 0).toFixed(1)}/100
-        </span>
-      </td>
-      <td><span class="badge badge-${esc(tx.riskLevel).toLowerCase()}">${esc(tx.riskLevel)}</span></td>
+      <td><span class="badge badge-${lvlClass(tx.riskLevel)}">${(tx.riskScore || 0).toFixed(1)} · ${esc(tx.riskLevel)}</span></td>
       <td>${esc(tx.fraudCategory)}</td>
-    </tr>`,
-    )
-    .join("");
-
-  // ── SHAP: average share of influence per feature across the listed transactions ──
-  const featTotals = {};
-  topFrauds.forEach((t) =>
-    Object.entries(t.shapValues || {}).forEach(([k, v]) => {
-      featTotals[k] = (featTotals[k] || 0) + (Number(v) || 0);
-    }),
-  );
-  const featSum = Object.values(featTotals).reduce((a, b) => a + b, 0) || 1;
-  const featTop = Object.entries(featTotals)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 8);
-  const maxShare = featTop.length ? featTop[0][1] / featSum : 1;
-  const shapBars =
-    featTop
-      .map(
-        ([k, v]) => `
-      <div style="display:flex;align-items:center;margin:4px 0;font-size:11px;">
-        <div style="width:190px;">${esc(k)}</div>
-        <div style="flex:1;background:#e5e7eb;height:12px;border-radius:3px;">
-          <div style="width:${((v / featSum / maxShare) * 100).toFixed(1)}%;background:#2563eb;height:12px;border-radius:3px;"></div>
-        </div>
-        <div style="width:54px;text-align:right;">${((v / featSum) * 100).toFixed(1)}%</div>
-      </div>`,
-      )
-      .join("") ||
-    "<p>No feature-importance data was stored for this analysis.</p>";
-
-  const driverRows = topFrauds
-    .slice(0, 15)
-    .map((t, i) => {
-      const top = Object.entries(t.shapValues || {})
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 3)
-        .map(([k, v]) => `${esc(k)} (${(Number(v) * 100).toFixed(0)}%)`)
-        .join(", ");
-      return `<tr><td>${i + 1}</td><td class="mono">${esc(t.transactionId)}</td><td>${top || "—"}</td></tr>`;
+      <td>${e.drivers.length ? esc(e.drivers.map((d) => d.display).slice(0, 2).join(", ")) : "—"}</td>
+    </tr>`;
     })
     .join("");
 
-  // ── Network: accounts that appear most among flagged transactions + 2-way flows ──
+  // ── 6. Network ──
   const netRows = (extras.accounts || [])
     .map(
       (a) => `
@@ -278,22 +350,29 @@ function buildReportHTML(
     )
     .join("");
   const recip = (extras.reciprocal || [])
-    .map(
-      (r) =>
-        `<tr><td class="mono">${esc(r[0])}</td><td class="mono">${esc(r[1])}</td></tr>`,
-    )
+    .map((r) => `<tr><td class="mono">${esc(r[0])}</td><td class="mono">${esc(r[1])}</td></tr>`)
     .join("");
+
+  // ── 7. Risk bands, exactly as the engine computes them ──
+  const bands =
+    thr != null
+      ? (() => {
+          const crit = Math.max(thr * 1.3, thr + 15);
+          return `Low &lt; ${(thr * 0.5).toFixed(1)} · Medium ${(thr * 0.5).toFixed(1)}–${thr.toFixed(1)} · <strong>High ≥ ${thr.toFixed(1)} (alert threshold)</strong> · Critical ≥ ${Math.min(crit, 100).toFixed(1)}`;
+        })()
+      : "Low &lt; ½ × threshold · Medium ½ × threshold – threshold · <strong>High ≥ alert threshold</strong> · Critical ≥ max(1.3 × threshold, threshold + 15)";
+
+  const ratingClass = { HIGH: "critical", MEDIUM: "high", LOW: "low" }[summary.rating] || "medium";
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>DeepGuard Forensic Audit Report</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { font-family: 'Segoe UI', Arial, sans-serif; color: #1a1a2e; background: #fff; font-size: 12px; }
-  
+
   .header { background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 100%); color: white; padding: 32px 40px; }
   .header-top { display: flex; justify-content: space-between; align-items: flex-start; }
   .logo { display: flex; align-items: center; gap: 12px; }
@@ -305,68 +384,85 @@ function buildReportHTML(
   .report-meta strong { color: white; }
   .header-divider { border-top: 1px solid #334155; margin: 20px 0; }
   .header h2 { font-size: 16px; color: #e2e8f0; font-weight: 500; }
-  
+
   .watermark { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-45deg);
     font-size: 80px; font-weight: 900; color: rgba(56, 189, 248, 0.04); z-index: 0; white-space: nowrap; }
-  
+
   .content { padding: 30px 40px; position: relative; z-index: 1; }
-  
-  .section { margin-bottom: 28px; }
-  .section-title { font-size: 14px; font-weight: 700; color: #0f172a; 
-    border-left: 4px solid #38bdf8; padding-left: 10px; margin-bottom: 14px; 
-    text-transform: uppercase; letter-spacing: 0.5px; }
-  
-  .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 20px; }
+  .section { margin-bottom: 26px; }
+  .section-title { font-size: 14px; font-weight: 700; color: #0f172a;
+    border-left: 4px solid #38bdf8; padding-left: 10px; margin-bottom: 12px;
+    text-transform: uppercase; letter-spacing: 0.5px; page-break-after: avoid; }
+  .lead { margin-bottom: 10px; color: #334155; line-height: 1.55; }
+  .muted { color: #64748b; }
+  .small { font-size: 10px; line-height: 1.45; }
+
+  .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 14px; }
   .stat-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; text-align: center; }
   .stat-card.danger { border-color: #fca5a5; background: #fff5f5; }
   .stat-card.warning { border-color: #fcd34d; background: #fffbeb; }
   .stat-card.success { border-color: #86efac; background: #f0fdf4; }
   .stat-card.info { border-color: #93c5fd; background: #eff6ff; }
   .stat-value { font-size: 28px; font-weight: 800; }
-  .stat-value.red { color: #dc2626; }
-  .stat-value.yellow { color: #d97706; }
-  .stat-value.green { color: #16a34a; }
-  .stat-value.blue { color: #2563eb; }
+  .stat-value.red { color: #dc2626; } .stat-value.yellow { color: #d97706; }
+  .stat-value.green { color: #16a34a; } .stat-value.blue { color: #2563eb; }
   .stat-label { font-size: 10px; color: #64748b; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.5px; }
-  
+  .rating { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; }
+
+  .why-box { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px; padding: 16px 18px; }
+  .findings { padding-left: 18px; }
+  .findings li { margin: 0 0 7px; line-height: 1.55; color: #431407; }
+  .reco { margin-top: 12px; padding: 10px 12px; border-radius: 6px; background: #ecfeff; border: 1px solid #a5f3fc; color: #164e63; line-height: 1.5; }
+
   .ai-summary { background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; padding: 18px; }
-  .ai-summary p { line-height: 1.7; color: #0c4a6e; white-space: pre-wrap; font-size: 11.5px; }
-  .ai-badge { display: inline-block; background: #0ea5e9; color: white; padding: 2px 8px; 
+  .ai-summary p { line-height: 1.7; color: #0c4a6e; font-size: 11.5px; }
+  .ai-badge { display: inline-block; background: #0ea5e9; color: white; padding: 2px 8px;
     border-radius: 4px; font-size: 9px; margin-bottom: 8px; font-weight: 600; letter-spacing: 1px; }
-  
-  table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
-  th { background: #1e3a5f; color: white; padding: 8px 10px; text-align: left; font-weight: 600; font-size: 10px; text-transform: uppercase; }
-  td { padding: 7px 10px; border-bottom: 1px solid #f1f5f9; }
+
+  .driver { margin: 0 0 9px; page-break-inside: avoid; }
+  .driver-head { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 3px; }
+  .bar { background: #e5e7eb; height: 9px; border-radius: 3px; }
+  .bar div { background: #f97316; height: 9px; border-radius: 3px; }
+
+  .case { border: 1px solid #e2e8f0; border-left: 4px solid #3b82f6; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; page-break-inside: avoid; }
+  .case-critical { border-left-color: #dc2626; } .case-high { border-left-color: #d97706; }
+  .case-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .case-no { font-weight: 700; color: #64748b; }
+  .case-meta { font-size: 10px; color: #64748b; margin-bottom: 6px; font-family: 'Courier New', monospace; }
+  .case p { line-height: 1.5; margin-top: 4px; font-size: 11px; }
+  .case-list { margin: 4px 0 0 16px; font-size: 10.5px; line-height: 1.5; }
+  .up { color: #dc2626; font-weight: 600; font-size: 9.5px; }
+  .down { color: #16a34a; font-weight: 600; font-size: 9.5px; }
+  .case-facts { color: #7c2d12; }
+  .case-next { color: #0c4a6e; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 10px; }
+  th { background: #1e3a5f; color: white; padding: 7px 8px; text-align: left; font-weight: 600; font-size: 9.5px; text-transform: uppercase; }
+  td { padding: 6px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+  tr { page-break-inside: avoid; }
   tr:nth-child(even) { background: #f8fafc; }
   tr.critical td { background: #fff1f2 !important; }
   tr.high td { background: #fffbeb !important; }
-  
-  .badge { display: inline-block; padding: 2px 7px; border-radius: 10px; font-weight: 600; font-size: 10px; }
+
+  .badge { display: inline-block; padding: 2px 7px; border-radius: 10px; font-weight: 600; font-size: 9.5px; white-space: nowrap; }
   .badge-critical { background: #fee2e2; color: #dc2626; }
   .badge-high { background: #fef3c7; color: #d97706; }
   .badge-medium { background: #dbeafe; color: #2563eb; }
   .badge-low { background: #dcfce7; color: #16a34a; }
-  
-  .mono { font-family: 'Courier New', monospace; font-size: 10px; }
-  
+  .badge-cat { background: #f1f5f9; color: #334155; }
+  .mono { font-family: 'Courier New', monospace; font-size: 9.5px; }
+
   .footer { background: #0f172a; color: #64748b; padding: 18px 40px; margin-top: 30px;
     display: flex; justify-content: space-between; align-items: center; font-size: 10px; }
   .footer-logo { color: #38bdf8; font-weight: 700; font-size: 12px; }
-  
-  .disclaimer { background: #fefce8; border: 1px solid #fde68a; border-radius: 6px; 
-    padding: 12px 16px; font-size: 10px; color: #92400e; margin-top: 20px; }
-  
-  @media print {
-    .content { padding: 20px 30px; }
-    .header { padding: 20px 30px; }
-  }
+  .disclaimer { background: #fefce8; border: 1px solid #fde68a; border-radius: 6px;
+    padding: 12px 16px; font-size: 10px; color: #92400e; margin-top: 16px; line-height: 1.5; }
 </style>
 </head>
 <body>
 
 <div class="watermark">CONFIDENTIAL</div>
 
-<!-- Header -->
 <div class="header">
   <div class="header-top">
     <div class="logo">
@@ -379,6 +475,7 @@ function buildReportHTML(
     <div class="report-meta">
       <p>Report Type: <strong>Forensic Audit Report</strong></p>
       <p>Generated: <strong>${date}</strong></p>
+      ${extras.generatedBy ? `<p>Prepared by: <strong>${esc(extras.generatedBy)}</strong></p>` : ""}
       <p>File: <strong>${esc(job.originalName)}</strong></p>
       <p>Job ID: <strong>${esc(job.jobId)}</strong></p>
       <p>Classification: <strong style="color:#f87171">CONFIDENTIAL</strong></p>
@@ -390,75 +487,76 @@ function buildReportHTML(
 
 <div class="content">
 
-  <!-- Executive Summary Stats -->
   <div class="section">
-    <div class="section-title">Executive Summary</div>
+    <div class="section-title">1. Executive Summary</div>
     <div class="stats-grid">
-      <div class="stat-card info">
-        <div class="stat-value blue">${job.totalTransactions?.toLocaleString()}</div>
-        <div class="stat-label">Total Transactions</div>
-      </div>
-      <div class="stat-card danger">
-        <div class="stat-value red">${job.flaggedCount?.toLocaleString()}</div>
-        <div class="stat-label">Flagged as Fraud</div>
-      </div>
-      <div class="stat-card warning">
-        <div class="stat-value yellow">${job.criticalCount?.toLocaleString()}</div>
-        <div class="stat-label">Critical Risk</div>
-      </div>
-      <div class="stat-card success">
-        <div class="stat-value green">${job.averageRiskScore?.toFixed(1)}/100</div>
-        <div class="stat-label">Avg Risk Score</div>
-      </div>
+      <div class="stat-card info"><div class="stat-value blue">${(job.totalTransactions || 0).toLocaleString()}</div><div class="stat-label">Total Transactions</div></div>
+      <div class="stat-card danger"><div class="stat-value red">${(job.flaggedCount || 0).toLocaleString()}</div><div class="stat-label">Flagged (${pct(job.flaggedCount, job.totalTransactions)}%)</div></div>
+      <div class="stat-card warning"><div class="stat-value yellow">${(job.criticalCount || 0).toLocaleString()}</div><div class="stat-label">Critical Risk</div></div>
+      <div class="stat-card success"><div class="stat-value green">${(job.averageRiskScore || 0).toFixed(1)}/100</div><div class="stat-label">Avg Risk Score (all)</div></div>
+    </div>
+    <div class="rating">
+      <span>Overall risk rating:</span>
+      <span class="badge badge-${ratingClass}" style="font-size:11px;padding:3px 10px;">${esc(summary.rating)}</span>
+      ${thr != null ? `<span class="muted">· Alert threshold ${thr.toFixed(1)}/100</span>` : ""}
     </div>
   </div>
 
-  <!-- AI Summary -->
   <div class="section">
-    <div class="section-title">AI-Generated Forensic Summary</div>
+    <div class="section-title">2. Why Were These Transactions Flagged?</div>
+    <div class="why-box">
+      ${findingsHtml}
+      ${summary.recommendation ? `<div class="reco"><strong>Recommended action:</strong> ${esc(summary.recommendation)}</div>` : ""}
+    </div>
+  </div>
+
+  ${
+    extras.narrative
+      ? `<div class="section">
+    <div class="section-title">3. Investigator Narrative</div>
     <div class="ai-summary">
-      <div class="ai-badge">✦ AI GENERATED</div>
-      <p>${esc(aiSummary).replace(/\n/g, "<br/>")}</p>
+      <div class="ai-badge">✦ AI GENERATED · ${esc(extras.narrative.source)}</div>
+      <p>${esc(extras.narrative.text).replace(/\n/g, "<br/>")}</p>
+      <p class="muted small" style="margin-top:8px;">Written by a language model from the findings in section 2 only. If anything here conflicts with section 2 or the tables, the tables are authoritative.</p>
     </div>
+  </div>`
+      : ""
+  }
+
+  <div class="section">
+    <div class="section-title">Fraud Typologies Found</div>
+    <table>
+      <thead><tr><th style="width:22%">Typology</th><th style="width:8%">Count</th><th style="width:10%">% of Flagged</th><th>What it means</th></tr></thead>
+      <tbody>${categoryRows || '<tr><td colspan="4">No flagged transactions.</td></tr>'}</tbody>
+    </table>
   </div>
 
-  <!-- Fraud Categories -->
   <div class="section">
-    <div class="section-title">Fraud Category Breakdown</div>
+    <div class="section-title">Main Risk Drivers (Explainable AI — SHAP)</div>
+    <p class="lead">How often each factor <strong>pushed the risk score up</strong>, counted over ${explained.toLocaleString()} flagged transaction(s) with a stored explanation.</p>
+    ${driverBars}
+  </div>
+
+  ${
+    caseHtml
+      ? `<div class="section">
+    <div class="section-title">Case Notes — Why Each Top Transaction Was Flagged</div>
+    <p class="lead">The ${caseNotes.length} highest-risk flagged transactions, each with the factors that drove its score, the red flags visible in the raw data, and a suggested next step.</p>
+    ${caseHtml}
+  </div>`
+      : ""
+  }
+
+  <div class="section">
+    <div class="section-title">Top Flagged Transactions (Top ${Math.min(topFrauds.length, 50)})</div>
     <table>
       <thead>
-        <tr><th>Category</th><th>Count</th><th>% of Flagged</th></tr>
+        <tr><th>#</th><th>Transaction ID</th><th>Sender</th><th>Receiver</th><th>Amount</th><th>Format</th><th>Risk</th><th>Typology</th><th>Main drivers</th></tr>
       </thead>
-      <tbody>${categoryRows}</tbody>
+      <tbody>${transactionRows || '<tr><td colspan="9">No flagged transactions.</td></tr>'}</tbody>
     </table>
   </div>
 
-  <!-- Top Flagged Transactions -->
-  <div class="section">
-    <div class="section-title">Top Flagged Transactions (Top 50)</div>
-    <table>
-      <thead>
-        <tr>
-          <th>#</th><th>Transaction ID</th><th>Sender Account</th><th>Receiver Account</th>
-          <th>Amount</th><th>Payment Format</th><th>Risk Score</th><th>Risk Level</th><th>Category</th>
-        </tr>
-      </thead>
-      <tbody>${transactionRows}</tbody>
-    </table>
-  </div>
-
-  <!-- SHAP -->
-  <div class="section">
-    <div class="section-title">Explainable AI — What Drove the Flags (SHAP)</div>
-    <p style="margin-bottom:6px;">Average share of influence of each feature over the ${topFrauds.length} highest-risk flagged transactions listed in this report.</p>
-    ${shapBars}
-    <table style="margin-top:10px;">
-      <thead><tr><th>#</th><th>Transaction ID</th><th>Top 3 features for this transaction</th></tr></thead>
-      <tbody>${driverRows}</tbody>
-    </table>
-  </div>
-
-  <!-- Network -->
   <div class="section">
     <div class="section-title">Connected Accounts (flagged transactions)</div>
     <table>
@@ -471,22 +569,26 @@ function buildReportHTML(
     <table><thead><tr><th>Account A</th><th>Account B</th></tr></thead><tbody>${recip}</tbody></table>`
         : ""
     }
-    <p style="margin-top:6px;">Use the Network Graph view in DeepGuard to explore the full multi-hop trail for any transaction.</p>
+    <p class="muted" style="margin-top:6px;">Use the Network Graph view in DeepGuard to explore the full multi-hop trail for any transaction.</p>
   </div>
 
-  <!-- Disclaimer -->
+  <div class="section">
+    <div class="section-title">How To Read This Report</div>
+    <p class="lead"><strong>Risk score (0–100)</strong> is the fraud probability from the XGBoost decision model, which also uses Autoencoder features. A transaction is <strong>flagged</strong> when its score reaches the alert threshold. Risk levels: ${bands}.</p>
+    <p class="lead"><strong>Risk drivers</strong> come from SHAP, which splits each score into the contribution of every input feature: ▲ factors raised the risk, ▼ factors lowered it. <strong>Red flags in the data</strong> are facts read directly from the transaction and can be checked by hand. <strong>Typology</strong> is a rule-based label from the score and payment details.</p>
+  </div>
+
   <div class="disclaimer">
-    <strong>⚠️ Disclaimer:</strong> This report is generated by DeepGuard AI using machine learning models 
-    (Autoencoder + XGBoost, with an Isolation Forest anomaly signal). Results are for investigative purposes only and should be reviewed by 
-    qualified financial forensics professionals before legal action. AI-detected anomalies are not definitive evidence 
+    <strong>⚠️ Disclaimer:</strong> This report is generated by DeepGuard AI using machine learning models
+    (Autoencoder + XGBoost, with an Isolation Forest anomaly signal). Results are for investigative purposes only and should be reviewed by
+    qualified financial forensics professionals before legal action. AI-detected anomalies are not definitive evidence
     of fraud without human verification. DeepGuard — Iqra University FYP 2026.
   </div>
 
-  <!-- Evidence Integrity Hash (FR-11) -->
   <div class="disclaimer" style="background:#f0f9ff;border-color:#bae6fd;color:#0c4a6e;">
     <strong>🔒 Evidence Integrity Hash (SHA-256):</strong><br/>
-    <span class="mono" style="word-break:break-all;font-size:9.5px;">${evidenceHash}</span><br/>
-    <strong>Server signature (HMAC-SHA256):</strong> <span class="mono" style="word-break:break-all;font-size:9.5px;">${esc(extras.signature)}</span><br/>
+    <span class="mono" style="word-break:break-all;">${evidenceHash}</span><br/>
+    <strong>Server signature (HMAC-SHA256):</strong> <span class="mono" style="word-break:break-all;">${esc(extras.signature)}</span><br/>
     Generated at (UTC): <span class="mono">${esc(extras.generatedAtIso)}</span><br/>
     This fingerprint covers the job summary and every flagged transaction listed above, computed at generation time.
     Verify it via <span class="mono">GET /api/reports/verify/${esc(job.jobId)}?hash=&lt;hash&gt;&amp;signature=&lt;signature&gt;</span> — a mismatch
@@ -495,7 +597,6 @@ function buildReportHTML(
 
 </div>
 
-<!-- Footer -->
 <div class="footer">
   <div>
     <div class="footer-logo">🛡️ DEEPGUARD</div>
@@ -503,7 +604,7 @@ function buildReportHTML(
   </div>
   <div style="text-align:right">
     <div>Processing Time: ${job.processingTimeMs ? (job.processingTimeMs / 1000).toFixed(2) + "s" : "N/A"}</div>
-    <div>Models: Autoencoder + XGBoost (+ Isolation Forest signal, optional GNN) + SHAP XAI</div>
+    <div>Models: Autoencoder + XGBoost (+ Isolation Forest signal${job.usedGnn ? ", GNN" : ""}) + SHAP XAI</div>
   </div>
 </div>
 
@@ -607,7 +708,9 @@ const generateReport = async (req, res) => {
     // Same visibility rule as the rest of the app (SHARED_HISTORY) — reports used to be
     // limited to the uploader even though everybody could see the job on the dashboard.
     const job = await Job.findOne(
-      SHARED_HISTORY ? { jobId } : { jobId, userId: req.userId },
+      SHARED_HISTORY || can(req.userRole, "jobs:viewAll")
+        ? { jobId }
+        : { jobId, userId: req.userId },
     );
     if (!job) return res.status(404).json({ error: "Job not found" });
     if (job.status !== "completed") {
@@ -616,12 +719,32 @@ const generateReport = async (req, res) => {
         .json({ error: `Job status is ${job.status}, not completed` });
     }
 
-    const topFrauds = await Transaction.find({ jobId, isFraud: true })
-      .sort({ riskScore: -1 })
-      .limit(100)
-      .lean();
-    const data = await loadReportData(jobId);
-    const aiSummary = await generateAISummary(job, topFrauds.slice(0, 10));
+    const [topFrauds, data, evidence] = await Promise.all([
+      Transaction.find({ jobId, isFraud: true })
+        .sort({ riskScore: -1 })
+        .limit(100)
+        .lean(),
+      loadReportData(jobId),
+      loadFlagEvidence(Transaction, jobId),
+    ]);
+    const thresholdPct = await getThresholdPct(jobId, evidence);
+
+    // "Why flagged" — job-level findings + per-transaction case notes (rule-based, always present)
+    const summary = summarizeJob(
+      job,
+      evidence,
+      data.categoryCounts,
+      data,
+      thresholdPct,
+    );
+    const caseNotes = topFrauds.slice(0, CASE_NOTES).map((tx) => ({
+      ...explainTransaction(tx, thresholdPct),
+      tx,
+    }));
+    // Optional LLM narrative on top of those findings (null if no LLM is configured)
+    const narrative = job.flaggedCount
+      ? await generateAISummary(job, summary, caseNotes)
+      : null;
 
     // FR-11 — evidence hash (data) + server HMAC signature over hash and timestamp
     const evidenceHash = computeEvidenceHash(job, topFrauds);
@@ -631,14 +754,19 @@ const generateReport = async (req, res) => {
     const html = buildReportHTML(
       job,
       data.categoryCounts,
-      aiSummary,
       topFrauds,
       evidenceHash,
       {
+        summary,
+        caseNotes,
+        evidence,
+        thresholdPct,
+        narrative,
         accounts: data.accounts,
         reciprocal: data.reciprocal,
         signature,
         generatedAtIso: reportGeneratedAt.toISOString(),
+        generatedBy: `${req.user?.email || req.userId} (${req.userRole})`,
       },
     );
 
@@ -725,5 +853,5 @@ const verifyReport = async (req, res) => {
 module.exports = {
   generateReport,
   verifyReport,
-  _internals: { buildReportHTML, esc },
+  _internals: { buildReportHTML, esc, loadReportData, renderPdf, getThresholdPct },
 };

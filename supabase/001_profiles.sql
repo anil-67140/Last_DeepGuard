@@ -15,11 +15,15 @@ create table if not exists public.profiles (
   id          uuid primary key references auth.users(id) on delete cascade,
   email       text,
   full_name   text,
-  role        text not null default 'auditor'
+  role        text not null default 'analyst'
               check (role in ('admin', 'auditor', 'analyst')),
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now()
 );
+
+-- New accounts start read-only (least privilege). Also applies if the table already
+-- existed with the old 'auditor' default. Existing users keep their current role.
+alter table public.profiles alter column role set default 'analyst';
 
 create index if not exists profiles_role_idx  on public.profiles (role);
 create index if not exists profiles_email_idx on public.profiles (email);
@@ -41,7 +45,7 @@ revoke all on public.profiles from anon, authenticated;
 grant select on public.profiles to authenticated;
 
 -- 3) Auto-create a profile whenever a user signs up --------------------------
--- NOTE: the role is ALWAYS 'auditor' here. We deliberately ignore any role the
+-- NOTE: the role is ALWAYS the read-only 'analyst' here. We deliberately ignore any role the
 -- browser put in the sign-up metadata. Admins are promoted only by the backend
 -- (PATCH /api/admin/users/:id/role) or by the create-demo-users.js script.
 create or replace function public.handle_new_user()
@@ -51,8 +55,8 @@ security definer
 set search_path = public
 as $$
 begin
-  insert into public.profiles (id, email, full_name)
-  values (new.id, new.email, new.raw_user_meta_data ->> 'full_name')
+  insert into public.profiles (id, email, full_name, role)
+  values (new.id, new.email, new.raw_user_meta_data ->> 'full_name', 'analyst')
   on conflict (id) do nothing;
   return new;
 end;
@@ -93,7 +97,7 @@ select u.id,
        u.email,
        case when u.raw_user_meta_data ->> 'role' in ('admin', 'auditor', 'analyst')
             then u.raw_user_meta_data ->> 'role'
-            else 'auditor' end
+            else 'analyst' end
 from auth.users u
 on conflict (id) do nothing;
 

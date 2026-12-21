@@ -3,6 +3,7 @@ import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { uploadAPI, reportAPI, saveBlob } from "../utils/api";
+import { can } from "../utils/permissions";
 import {
   Download,
   FileText,
@@ -31,7 +32,7 @@ import {
 export default function ReportsPage() {
   const navigate = useNavigate();
   const role = useSelector((s) => s.auth.role);
-  const canGenerate = ["admin", "auditor"].includes(role); // FR-17: analysts are view-only
+  const canGenerate = can(role, "report:generate"); // FR-17: analysts are view-only
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);

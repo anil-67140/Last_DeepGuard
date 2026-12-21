@@ -1,7 +1,7 @@
 /**
  * create-demo-users.js
  *
- * Creates the DeepGuard demo accounts (admin@deepguard.demo, auditor@deepguard.demo)
+ * Creates the DeepGuard demo accounts (admin@, auditor@ and analyst@deepguard.demo)
  * the CORRECT way, using Supabase's Admin API (supabase.auth.admin.createUser()).
  *
  * WHY THIS EXISTS:
@@ -52,6 +52,11 @@ const DEMO_USERS = [
     email: "auditor@deepguard.demo",
     password: "deepguard123",
     role: "auditor",
+  },
+  {
+    email: "analyst@deepguard.demo",
+    password: "deepguard123",
+    role: "analyst",
   },
 ];
 

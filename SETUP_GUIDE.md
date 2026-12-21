@@ -46,8 +46,8 @@ npm install
 node scripts/create-demo-users.js
 ```
 
-This creates `admin@deepguard.demo` / `auditor@deepguard.demo` (password
-`deepguard123` for both) using Supabase's Admin API, which correctly sets up
+This creates `admin@deepguard.demo`, `auditor@deepguard.demo` and
+`analyst@deepguard.demo` (password `deepguard123` for all three) using Supabase's Admin API, which correctly sets up
 everything a raw SQL insert misses.
 
 > ⚠️ **Why not raw SQL?** An earlier version of this guide had you run
@@ -240,13 +240,16 @@ npm run dev
 
 - Admin: `admin@deepguard.demo` / `deepguard123`
 - Auditor: `auditor@deepguard.demo` / `deepguard123`
+- Analyst (view-only): `analyst@deepguard.demo` / `deepguard123`
+
+New sign-ups from the login page are **analyst** (view-only) until an admin changes their role.
 
 ---
 
 ## 🧪 Testing Without Real Data
 
 1. Login with demo credentials
-2. Click **"Demo Auditor"** or **"Demo Admin"** on login page
+2. Click **"Analyst"**, **"Auditor"** or **"Admin"** under *Demo accounts* on the login page (shown when `VITE_ENABLE_DEMO=true`)
 3. Dashboard shows mock data immediately
 4. Upload a CSV in the IBM AML layout (columns: Timestamp, From Bank, Account, To Bank, Account.1, Amount Received, Receiving Currency, Amount Paid, Payment Currency, Payment Format, Is Laundering) — with real models loaded the scores are real; in demo mode they are random.
    The model uses account *history*, so use a file with many transactions per account (e.g. a few thousand rows sliced from `HI-Small_Trans.csv` in time order), not 5–10 isolated rows.

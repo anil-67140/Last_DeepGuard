@@ -125,6 +125,10 @@ export const graphAPI = {
       params: { depth, jobId, direction },
     }),
   getJobNetworks: (jobId) => api.get(`/graph/job/${jobId}/networks`),
+  getAccountProfile: (account, jobId) =>
+    api.get(`/graph/account/${encodeURIComponent(account)}`, {
+      params: { jobId },
+    }),
 };
 
 export const reportAPI = {

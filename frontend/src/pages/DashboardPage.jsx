@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
+import { can } from "../utils/permissions";
 import { dashboardAPI, uploadAPI } from "../utils/api";
 import {
   AreaChart,
@@ -241,7 +242,7 @@ function GettingStarted({ canUpload, onStart }) {
 
 export default function DashboardPage() {
   const { user, role } = useSelector((s) => s.auth);
-  const canUpload = ["admin", "auditor"].includes(role); // FR-17: analysts are view-only
+  const canUpload = can(role, "analysis:upload"); // FR-17: analysts are view-only
   const navigate = useNavigate();
   const [overview, setOverview] = useState(null);
   const [jobs, setJobs] = useState([]);

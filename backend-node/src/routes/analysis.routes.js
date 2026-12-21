@@ -1,5 +1,12 @@
 const router = require("express").Router();
-const { authenticate } = require("../middleware/auth.middleware");
+const {
+  authenticate,
+  requirePermission,
+} = require("../middleware/auth.middleware");
+const { shortReason } = require("../services/flagReasons");
+
+// FR-17: downloading raw data is for auditors/admins; analysts are view-only.
+const canExport = requirePermission("data:export");
 const Transaction = require("../models/Transaction.model");
 const Job = require("../models/Job.model");
 
@@ -146,8 +153,9 @@ const TX_COLUMNS = [
   "isolationForestScore",
   "autoencoderScore",
   "fraudCategory",
+  "whyFlagged",
 ];
-router.get("/job/:jobId/export", authenticate, async (req, res) => {
+router.get("/job/:jobId/export", authenticate, canExport, async (req, res) => {
   try {
     const format = parseFormat(req, res);
     if (!format) return;
@@ -158,7 +166,14 @@ router.get("/job/:jobId/export", authenticate, async (req, res) => {
       .sort({ riskScore: -1 })
       .lean()
       .cursor();
-    await streamCursor(res, cursor, format, TX_COLUMNS);
+    // plain-language reason next to every flagged / medium-risk row
+    const withReason = (async function* () {
+      for await (const doc of cursor) {
+        doc.whyFlagged = shortReason(doc);
+        yield doc;
+      }
+    })();
+    await streamCursor(res, withReason, format, TX_COLUMNS);
   } catch (err) {
     if (!res.headersSent) return res.status(500).json({ error: err.message });
     res.end();
@@ -178,7 +193,7 @@ const EDGE_COLUMNS = [
   "riskLevel",
   "fraudCategory",
 ];
-router.get("/job/:jobId/export/network", authenticate, async (req, res) => {
+router.get("/job/:jobId/export/network", authenticate, canExport, async (req, res) => {
   try {
     const format = parseFormat(req, res);
     if (!format) return;
@@ -212,7 +227,7 @@ router.get("/job/:jobId/export/network", authenticate, async (req, res) => {
 
 // ── FR-16: export performance analytics for a job ─────────────────────────
 // GET /api/analysis/job/:jobId/export/analytics?format=csv|json
-router.get("/job/:jobId/export/analytics", authenticate, async (req, res) => {
+router.get("/job/:jobId/export/analytics", authenticate, canExport, async (req, res) => {
   try {
     const format = parseFormat(req, res);
     if (!format) return;

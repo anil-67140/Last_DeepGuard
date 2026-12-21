@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useSelector } from "react-redux";
+import { can } from "../utils/permissions";
 import {
   analysisAPI,
   uploadAPI,
@@ -95,9 +96,9 @@ function StatTile({
 }
 
 export default function AnalysisPage() {
-  const canGenerate = ["admin", "auditor"].includes(
-    useSelector((s) => s.auth.role),
-  ); // FR-17
+  const role = useSelector((s) => s.auth.role);
+  const canGenerate = can(role, "report:generate"); // FR-17
+  const canExport = can(role, "data:export"); // analysts are view-only
   const { jobId } = useParams();
   const navigate = useNavigate();
   const [job, setJob] = useState(null);
@@ -332,6 +333,7 @@ export default function AnalysisPage() {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {canExport && (
             <div className="flex items-center rounded-xl border border-slate-700 bg-slate-800/60 p-0.5">
               <span className="text-[11px] text-slate-500 px-2.5 hidden sm:inline">
                 Export{filter !== "all" ? ` (${filter})` : ""}
@@ -353,6 +355,7 @@ export default function AnalysisPage() {
                 </button>
               ))}
             </div>
+            )}
 
             <button
               onClick={handleVerifyReport}
