@@ -6,7 +6,7 @@
  *   auditor  — works cases: uploads files for analysis, generates the sealed PDF
  *              report and exports raw data. No administration.
  *   analyst  — read-only: dashboards, results, network graph, model performance,
- *              and can verify a report's integrity. Cannot upload, generate
+ *              the case queue and account profiles, and can verify a report's integrity. Cannot upload, generate
  *              reports or download raw transaction data.
  *
  * The frontend mirrors this table (frontend/src/utils/permissions.js) only to hide
@@ -18,6 +18,8 @@ const PERMISSIONS = {
   "analysis:upload": ["admin", "auditor"],
   "report:generate": ["admin", "auditor"],
   "data:export": ["admin", "auditor"], // CSV/JSON of transactions, network edges, analytics
+  "cases:view": ["admin", "auditor", "analyst"], // case queue, case details, account profiles
+  "cases:work": ["admin", "auditor"], // take / assign / note / close cases, SAR drafts
   "jobs:viewAll": ["admin"], // sees every job even when SHARED_HISTORY=false
   "admin:users": ["admin"],
   "admin:models": ["admin"],
@@ -36,8 +38,8 @@ const permissionsFor = (role) =>
 
 const ROLE_LABELS = {
   admin: "Full access: analyses, reports, exports and administration.",
-  auditor: "Can upload files, generate reports and export data.",
-  analyst: "View-only access to results, graphs and report verification.",
+  auditor: "Can upload files, work cases, generate reports and export data.",
+  analyst: "View-only access to results, graphs, cases and report verification.",
 };
 
 /** Express middleware: 403 unless req.userRole holds the permission. Use after authenticate. */

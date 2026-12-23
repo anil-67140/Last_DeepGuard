@@ -1,0 +1,8 @@
+node_modules
+uploads/*
+reports/*
+backups/*
+.env
+.env.*
+!.env.example
+*.log

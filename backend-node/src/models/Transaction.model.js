@@ -35,6 +35,11 @@ const TransactionSchema = new mongoose.Schema(
     shapValues: { type: mongoose.Schema.Types.Mixed, default: {} }, // unsigned share of influence (sums to 1) — kept for older UI/exports
     shapSigned: { type: mongoose.Schema.Types.Mixed, default: {} }, // signed TreeSHAP (log-odds): + pushed risk UP, − pulled it DOWN
 
+    // Investigation status mirrored from the Case collection (absent = nobody has looked at this alert yet).
+    // Kept here so the alert queue can list "untriaged" alerts with one indexed query.
+    reviewStatus: { type: String },
+    reviewVerdict: { type: String },
+
     // Graph metadata
     graphLinks: [{ type: String }], // list of connected account IDs
 
@@ -47,6 +52,12 @@ const TransactionSchema = new mongoose.Schema(
 TransactionSchema.index({ account: 1, toAccount: 1 });
 TransactionSchema.index({ jobId: 1, riskScore: -1 });
 TransactionSchema.index({ jobId: 1, isFraud: 1 });
+// Alert queue across ALL analyses ("not reviewed yet", highest risk first). PARTIAL: only flagged rows (~0.1%) are
+// in it, so it costs almost nothing on insert, yet the queue and its count are an index walk, not a collection scan.
+TransactionSchema.index(
+  { reviewStatus: 1, riskScore: -1 },
+  { name: "alert_queue", partialFilterExpression: { isFraud: true } },
+);
 // Uniqueness is scoped to (jobId, transactionId) rather than transactionId
 // alone — transactionId is often an auto-generated "TX-1, TX-2, ..." sequence
 // (see upload.controller.js's parseIBMAMLRow) when the source file has no

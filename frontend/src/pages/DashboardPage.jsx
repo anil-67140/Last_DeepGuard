@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { can } from "../utils/permissions";
-import { dashboardAPI, uploadAPI } from "../utils/api";
+import { dashboardAPI, uploadAPI, caseAPI } from "../utils/api";
 import {
   AreaChart,
   Area,
@@ -249,6 +249,13 @@ export default function DashboardPage() {
   const [threshold, setThreshold] = useState(null); // alert threshold 0-1 (from the AI engine)
   const [loading, setLoading] = useState(true);
   const [demo, setDemo] = useState(false);
+  const [queue, setQueue] = useState(null); // review queue counts from /cases/summary
+  useEffect(() => {
+    caseAPI
+      .summary()
+      .then((r) => setQueue(r.data))
+      .catch(() => setQueue(null));
+  }, []);
 
   useEffect(() => {
     loadData();
@@ -450,6 +457,25 @@ export default function DashboardPage() {
           background (one-time) — the charts will include{" "}
           {pending === 1 ? "it" : "them"} in a few seconds.
         </Notice>
+      )}
+
+      {!demo && queue && queue.untriaged + queue.escalated > 0 && (
+        <div className="card px-4 py-3 flex items-center gap-3 flex-wrap fade-in">
+          <span className="w-2 h-2 rounded-full bg-amber-400 flex-shrink-0" />
+          <p className="text-[13px] text-slate-300 flex-1 min-w-0">
+            <b className="text-white tabular-nums">{queue.untriaged.toLocaleString()}</b> flagged transaction
+            {queue.untriaged === 1 ? " is" : "s are"} waiting for review
+            {queue.escalated > 0 && (
+              <>
+                {" "}· <b className="text-amber-300 tabular-nums">{queue.escalated.toLocaleString()}</b> escalated
+              </>
+            )}
+            {queue.mine > 0 && <> · {queue.mine.toLocaleString()} assigned to you</>}
+          </p>
+          <button className="btn-primary text-xs" onClick={() => navigate(queue.mine > 0 ? "/cases?queue=mine" : "/cases")}>
+            Open cases
+          </button>
+        </div>
       )}
 
       {!demo && jobs.length === 0 && (

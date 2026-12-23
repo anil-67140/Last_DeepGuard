@@ -11,6 +11,8 @@ const loaders = {
   ReportsPage: () => import("./ReportsPage"),
   PerformancePage: () => import("./PerformancePage"),
   AdminPage: () => import("./AdminPage"),
+  CasesPage: () => import("./CasesPage"),
+  AccountPage: () => import("./AccountPage"),
 };
 
 export const pages = Object.fromEntries(
@@ -26,6 +28,8 @@ const ROUTE_TO_PAGE = {
   "/admin": "AdminPage",
   "/analysis": "AnalysisPage",
   "/graph": "GraphPage",
+  "/cases": "CasesPage",
+  "/accounts": "AccountPage",
 };
 const warmed = new Set();
 export function prefetchRoute(path) {

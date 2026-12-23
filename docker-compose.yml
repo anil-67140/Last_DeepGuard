@@ -1,0 +1,91 @@
+# DeepGuard — the whole platform with one command:
+#
+#   docker compose up --build
+#
+# then open http://localhost:5173
+#
+# Before the first start:
+#   1. backend-node/.env  — at least SUPABASE_URL and SUPABASE_SERVICE_KEY (copy backend-node/.env.example).
+#                           Database, Redis and AI-engine addresses are set below and override the file.
+#   2. frontend/.env      — VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY (copy frontend/.env.example).
+#   The trained models are part of the repository (ai-engine/saved_models/) and are mounted into the engine,
+#   so retrained models can be dropped in without rebuilding.
+
+name: deepguard
+
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ ping: 1 }).ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"] # queued uploads survive a restart
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  ai-engine:
+    build: ./ai-engine
+    restart: unless-stopped
+    environment:
+      ENGINE_CORS_ORIGINS: http://localhost:5173,http://localhost:4000
+    volumes:
+      - ./ai-engine/saved_models:/app/saved_models # models + the admin's threshold settings (engine_config.json)
+    ports:
+      - "8000:8000"
+
+  backend:
+    build: ./backend-node
+    restart: unless-stopped
+    env_file:
+      - path: ./backend-node/.env
+        required: false
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/deepguard
+      REDIS_URL: redis://redis:6379
+      AI_ENGINE_URL: http://ai-engine:8000
+      FRONTEND_URL: http://localhost:5173
+      APP_URL: http://localhost:5173
+    volumes:
+      - backups:/home/pwuser/app/backups
+      - reports:/home/pwuser/app/reports
+    ports:
+      - "4000:4000"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ai-engine:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: http://localhost:4000/api
+        VITE_SOCKET_URL: http://localhost:4000
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  mongo-data:
+  redis-data:
+  backups:
+  reports:

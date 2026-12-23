@@ -4,7 +4,7 @@ import AppErrorBoundary from "./AppErrorBoundary";
 import CommandPalette from "./CommandPalette";
 import { PageLoader } from "./ui";
 import { useSelector, useDispatch } from "react-redux";
-import { supabase } from "../utils/api";
+import { supabase, caseAPI } from "../utils/api";
 import { clearUser } from "../store";
 import { prefetchRoute } from "../pages/lazy";
 import useBackendHealth from "../utils/useBackendHealth";
@@ -23,6 +23,7 @@ import {
   IconSun,
   IconMoon,
   IconMonitor,
+  IconCases,
 } from "./icons";
 import { useTheme } from "../utils/theme";
 import { can, ROLE_LABELS } from "../utils/permissions";
@@ -43,6 +44,14 @@ const NAV_GROUPS = [
         label: "Analyze file",
         hint: "Upload a dataset for AI scoring",
         permission: "analysis:upload",
+      },
+      {
+        to: "/cases",
+        icon: IconCases,
+        label: "Cases",
+        hint: "Review flagged transactions",
+        badge: "cases",
+        permission: "cases:view",
       },
       {
         to: "/reports",
@@ -82,6 +91,12 @@ const ROUTE_META = [
   { match: "/dashboard", title: "Dashboard" },
   { match: "/upload", title: "Analyze file" },
   { match: "/reports", title: "Reports" },
+  { match: "/cases", title: "Cases" },
+  {
+    match: "/accounts",
+    title: "Account profile",
+    parent: { to: "/cases", label: "Cases" },
+  },
   { match: "/performance", title: "Model performance" },
   { match: "/admin", title: "Admin panel" },
   {
@@ -112,7 +127,7 @@ const ROLE_STYLE = {
 };
 
 /** One sidebar link. When the sidebar is collapsed (desktop) only the icon is shown, with a hover label. */
-function NavItem({ to, icon: Icon, label, hint, collapsed }) {
+function NavItem({ to, icon: Icon, label, hint, collapsed, count }) {
   return (
     <NavLink
       to={to}
@@ -127,6 +142,14 @@ function NavItem({ to, icon: Icon, label, hint, collapsed }) {
       <span className={`truncate ${collapsed ? "md:hidden" : ""}`}>
         {label}
       </span>
+      {count > 0 && (
+        <span
+          className={`ml-auto rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 px-1.5 text-[10px] font-semibold tabular-nums ${collapsed ? "md:absolute md:top-0.5 md:right-1 md:ml-0" : ""}`}
+          title={`${count.toLocaleString()} flagged transaction(s) waiting for review`}
+        >
+          {count > 999 ? `${Math.floor(count / 1000)}k` : count}
+        </span>
+      )}
       {collapsed && (
         <span className="pointer-events-none absolute left-full ml-3 hidden md:group-hover:block whitespace-nowrap rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 shadow-xl z-50">
           <span className="block text-xs font-semibold text-slate-100">
@@ -306,6 +329,22 @@ export default function Layout() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  // "waiting for review" badge on Cases — refreshed every minute and on every page change
+  const [caseCount, setCaseCount] = useState(0);
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      caseAPI
+        .summary()
+        .then((r) => live && setCaseCount(r.data?.untriaged || 0))
+        .catch(() => {});
+    load();
+    const t = setInterval(load, 60000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [pathname]);
   const health = useBackendHealth();
 
   // desktop: collapse to an icon rail (remembered between visits)   mobile: slide-in drawer
@@ -455,7 +494,12 @@ export default function Layout() {
                 <div className="hidden md:block h-px bg-slate-700 mx-2 mb-2" />
               )}
               {g.items.map((item) => (
-                <NavItem key={item.to} {...item} collapsed={collapsed} />
+                <NavItem
+                  key={item.to}
+                  {...item}
+                  collapsed={collapsed}
+                  count={item.badge === "cases" ? caseCount : 0}
+                />
               ))}
             </div>
           ))}

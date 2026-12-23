@@ -922,7 +922,7 @@ function QueueTab() {
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(null);
 
-  // Polls every 3 s while something is running (8 s when idle), only while the tab is visible, never two requests at
+  // Polls every 3 s while something is running (4 s when idle), only while the tab is visible, never two requests at
   // once, and backs off (up to 60 s) when the backend is struggling.
   useEffect(() => {
     let alive = true,
@@ -940,7 +940,7 @@ function QueueTab() {
         if (alive) {
           setStatus(r.data);
           setError(null);
-          delay = (r.data?.jobs || []).length ? 3000 : 8000;
+          delay = (r.data?.jobs || []).length ? 3000 : 4000;
         }
       } catch (e) {
         if (alive)

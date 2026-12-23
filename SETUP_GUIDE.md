@@ -9,7 +9,7 @@
 | Tool    | Version    | Download                                       |
 | ------- | ---------- | ---------------------------------------------- |
 | Node.js | 18+        | https://nodejs.org                             |
-| Python  | 3.10+      | https://python.org                             |
+| Python  | 3.12+      | https://python.org                             |
 | MongoDB | 7+ (local) | https://www.mongodb.com/try/download/community |
 | Git     | any        | https://git-scm.com                            |
 
@@ -203,7 +203,7 @@ bash start-all.sh
 
 ```bash
 cd Last_DeepGuard/ai-engine
-python3 -m venv venv              # Python 3.10+ required
+python3 -m venv venv              # Python 3.12+ required
 source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt   # Windows: install CPU torch first (see requirements.txt)
 uvicorn main:app --reload --port 8000
@@ -266,7 +266,7 @@ New sign-ups from the login page are **analyst** (view-only) until an admin chan
 | Supabase auth error      | Check SUPABASE_URL and keys in `.env` files                             |
 | AI Engine 503            | Start `uvicorn main:app --reload` in `ai-engine/`                       |
 | `/health` says `demo_mode: true` | Core models not found — check `ai-engine/saved_models/deepguard_training_results/models/xgboost_final.json` exists, or torch isn't installed |
-| `pip install` fails for xgboost 3.4.1 | Use Python 3.10+ (xgboost 3.x does not support older Python)       |
+| `pip install` fails for xgboost 3.4.1 | Use Python 3.12+ (xgboost 3.4.1 needs Python 3.12 or newer)        |
 | Scores look odd for a tiny file | The detector needs account history — upload thousands of rows, not a handful |
 | CORS error               | Make sure FRONTEND_URL in backend `.env` matches port 5173              |
 | Port in use              | Change PORT in `.env` files                                             |

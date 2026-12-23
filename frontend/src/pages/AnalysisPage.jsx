@@ -16,6 +16,7 @@ import {
   IntegrityVerdict,
 } from "../components/ui";
 import TxExplainPanel from "../components/viz/TxExplainPanel";
+import { CaseStatusChip } from "../components/CaseReview";
 import { LEVEL_COLORS } from "../components/viz/riskBands";
 import { TimeBreakdown } from "../components/JobTime";
 import { formatDuration, getJobTiming } from "../utils/duration";
@@ -196,6 +197,17 @@ export default function AnalysisPage() {
       if (id === reqId.current) setLoading(false);
     }
   };
+
+  // ?q=<transaction id> (from Cases / account profile): open that transaction's explanation once it is loaded
+  const autoOpened = useRef(false);
+  useEffect(() => {
+    if (autoOpened.current || !initialQ || selectedTx) return;
+    const hit = transactions.find((t) => t.transactionId === initialQ);
+    if (hit) {
+      autoOpened.current = true;
+      setSelectedTx(hit);
+    }
+  }, [transactions, initialQ, selectedTx]);
 
   // Keyboard: ↑ / ↓ move through the rows while the explanation panel is open.
   useEffect(() => {
@@ -629,7 +641,16 @@ export default function AnalysisPage() {
                       ${tx.riskLevel === "Critical" && selectedTx?.transactionId !== tx.transactionId ? "shadow-[inset_2px_0_0_#ef4444]" : ""}`}
                   >
                     <td className="px-4 py-2.5 font-mono text-slate-200">
-                      {tx.transactionId}
+                      <span className="flex items-center gap-2 whitespace-nowrap">
+                        {tx.transactionId}
+                        {tx.reviewStatus && (
+                          <CaseStatusChip
+                            status={tx.reviewStatus}
+                            verdict={tx.reviewVerdict}
+                            className="font-sans"
+                          />
+                        )}
+                      </span>
                     </td>
                     <td className="px-4 py-2.5 font-mono text-slate-400">
                       {tx.account || "—"}
@@ -762,6 +783,19 @@ export default function AnalysisPage() {
           onTrace={() =>
             navigate(`/graph/${selectedTx.transactionId}?jobId=${jobId}`)
           }
+          jobId={jobId}
+          demo={demoData}
+          onCaseChange={(c) => {
+            const patch = { reviewStatus: c.status, reviewVerdict: c.verdict };
+            setTransactions((list) =>
+              list.map((t) =>
+                t.transactionId === c.transactionId ? { ...t, ...patch } : t,
+              ),
+            );
+            setSelectedTx((t) =>
+              t && t.transactionId === c.transactionId ? { ...t, ...patch } : t,
+            );
+          }}
         />
       )}
     </div>

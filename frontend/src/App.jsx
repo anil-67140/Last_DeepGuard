@@ -18,6 +18,8 @@ const {
   ReportsPage,
   PerformancePage,
   AdminPage,
+  CasesPage,
+  AccountPage,
 } = pages;
 
 function ProtectedRoute({ children, adminOnly = false, permission = null }) {
@@ -138,6 +140,8 @@ export default function App() {
           />
           <Route path="analysis/:jobId" element={<AnalysisPage />} />
           <Route path="graph/:transactionId" element={<GraphPage />} />
+          <Route path="cases" element={<CasesPage />} />
+          <Route path="accounts/:account" element={<AccountPage />} />
           <Route path="reports" element={<ReportsPage />} />
           <Route path="performance" element={<PerformancePage />} />
           <Route

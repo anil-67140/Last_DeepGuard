@@ -220,8 +220,23 @@ The threshold is printed only if it still matches the job's results (an admin ma
 
 Full instructions (Supabase, MongoDB, free LLM options for report text) are in **[SETUP_GUIDE.md](./SETUP_GUIDE.md)**.
 
+### Option A — Docker (one command)
+
+Needs Docker Desktop. Fill `backend-node/.env` (at least `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`) and `frontend/.env`
+(`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) from their `.env.example` files, then:
+
 ```bash
-# 1. AI Engine  (Python 3.10+; trained models are already in ai-engine/saved_models/)
+docker compose up --build
+```
+
+Open http://localhost:5173. MongoDB, Redis (persistent upload queue), the AI engine, the API gateway and the web app all
+start together; database addresses in `docker-compose.yml` override the ones in `.env`. Data, backups and reports live
+in Docker volumes, so they survive restarts. The trained models in `ai-engine/saved_models/` are mounted into the engine.
+
+### Option B — run each service yourself
+
+```bash
+# 1. AI Engine  (Python 3.12+; trained models are already in ai-engine/saved_models/)
 cd ai-engine
 python -m venv venv && source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt                           # Windows CPU torch: see the note inside requirements.txt
@@ -248,6 +263,23 @@ the 476 MB CSV is `.gitignore`d). Unzip the results into `ai-engine/saved_models
 2. `cd backend-node && node scripts/create-demo-users.js` — adds `analyst@deepguard.demo` next to the admin and auditor demo accounts.
 3. Restart the Node backend (new routes: `GET /api/graph/account/:account`).
 4. Optional `.env` settings: `REPORT_CASE_NOTES` (default 20), `OPENAI_MODEL` (default `gpt-4o-mini`).
+
+---
+
+## 🔎 Investigation workflow (beyond the 20 FRs)
+
+Detection is only half of AML work; the other half is people checking alerts. DeepGuard covers that too:
+
+| Feature | What it does | Where |
+| --- | --- | --- |
+| **Cases** | One queue of every flagged transaction from every analysis, highest risk first. Admins and auditors take a case, escalate it, add notes, assign it to a colleague and close it as *confirmed fraud* or *false alarm* (also in bulk); analysts follow cases read-only. Sidebar badge shows how many alerts are waiting. Permissions `cases:view` / `cases:work` in `config/permissions.js`; with `SHARED_HISTORY=false` users only see alerts from their own uploads. | `routes/case.routes.js`, `services/case.service.js`, `CasesPage.jsx`, `CaseReview.jsx` |
+| **Review inside the explanation** | The SHAP panel on the analysis page has an *Investigation* block, so an alert can be judged right where its explanation is. | `TxExplainPanel.jsx` |
+| **Investigator feedback** | Verdicts measure the model's precision on real work and show it next to the test-set precision (by risk band and typology). They export as labelled CSV (`model score`, `verdict`, `label`) to retrain the model: a human-in-the-loop loop. | `GET /api/cases/summary`, `/api/cases/labels/export`, `InvestigatorFeedback.jsx` |
+| **SAR draft** | One click builds a Suspicious Activity Report draft from the stored evidence: subjects, transaction, SHAP reasons in plain English, related flagged transfers, investigation notes. Copy or download. | `GET /api/cases/:jobId/:txId/sar` |
+| **Account profile** | Everything about one account: money in/out, counterparties, daily activity with flagged days, average SHAP reasons, pass-through (mule) warning, its cases and the analyses it appears in. | `routes/account.routes.js`, `AccountPage.jsx` |
+
+All case actions are written to the audit log and included in backups. The alert queue uses a *partial* MongoDB index
+(only flagged rows), so it stays fast on millions of transactions without slowing uploads.
 
 ---
 
@@ -305,6 +337,7 @@ The backend enforces this table on every route; the frontend copy (`frontend/src
 | AI Engine | Python, FastAPI, PyTorch (Autoencoder, GNN), XGBoost, scikit-learn (Isolation Forest), SHAP (native TreeSHAP) |
 | Database  | MongoDB (`$graphLookup`), Supabase (auth)                                          |
 | Report AI | Groq (free) / Ollama (local) / OpenAI (optional)                                   |
+| Ops       | Docker Compose (MongoDB, Redis, engine, gateway, nginx web app), GitHub Actions CI |
 
 ---
 
@@ -326,8 +359,14 @@ Checked by running the code against the **real committed model files**:
   rendered in headless Chrome in light and dark themes with that data. The dataset exchange rates were measured from its
   USD → X conversions (they vary by < 1 %).
 
-**Not verified here:** the full login flow against live Supabase (the graph page was tested with a mocked session), the LLM
-narrative and e-mail (need live credentials), and the accuracy of the model on files that are not from the IBM AML data.
+**Automated tests.** `tests/e2e/smoke.js` starts from an empty database and checks the whole flow over HTTP: roles,
+upload → queue → scoring, SHAP on flagged rows, exports, PDF report + verification, dashboard, cases (take, verdict,
+bulk, feedback precision), SAR draft, verdict export, account profile, backup and restore. GitHub Actions runs it on
+every push (`.github/workflows/ci.yml`) with the real trained models and a local Supabase stand-in
+(`tests/e2e/fake-supabase.js`), and also checks that the web app and Docker images build.
+
+**Not verified automatically:** sign-in against a real Supabase project (the tests use a local stand-in), LLM report
+text and e-mail delivery (need live credentials), and the accuracy of the model on files that are not from the IBM AML data.
 
 ---
 

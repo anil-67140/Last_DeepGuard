@@ -1,0 +1,100 @@
+# Runs on every push and pull request: builds the web app, then starts the whole stack
+# (MongoDB, Redis, AI engine, API gateway) and runs the end-to-end API smoke test against it.
+# The engine loads the trained models committed in ai-engine/saved_models/; sign-in uses a local Supabase stand-in.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Web app builds
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+        env:
+          VITE_SUPABASE_URL: http://127.0.0.1:54321
+          VITE_SUPABASE_ANON_KEY: ci-placeholder
+
+  e2e:
+    name: End-to-end smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend-node/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ai-engine/requirements.txt
+
+      - name: Install AI engine
+        working-directory: ai-engine
+        run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.2"
+          pip install -r requirements.txt
+
+      - name: Install API gateway
+        working-directory: backend-node
+        run: npm ci
+
+      - name: Start services
+        run: |
+          node tests/e2e/fake-supabase.js > fake-supabase.log 2>&1 &
+          (cd ai-engine && uvicorn main:app --host 127.0.0.1 --port 8000 > ../engine.log 2>&1 &)
+          cat > backend-node/.env <<'ENV'
+          PORT=4000
+          MONGODB_URI=mongodb://127.0.0.1:27017/deepguard_ci
+          REDIS_URL=redis://127.0.0.1:6379
+          SUPABASE_URL=http://127.0.0.1:54321
+          SUPABASE_SERVICE_KEY=ci-placeholder
+          AI_ENGINE_URL=http://127.0.0.1:8000
+          SMTP_DRY_RUN=true
+          REPORT_SIGNING_KEY=ci-signing-key
+          ENV
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8000/health && break; sleep 2; done
+          (cd backend-node && node src/server.js > ../backend.log 2>&1 &)
+
+      - name: Smoke test
+        run: node tests/e2e/smoke.js
+
+      - name: Service logs
+        if: always()
+        run: |
+          echo "── backend"; tail -n 80 backend.log || true
+          echo "── engine";  tail -n 40 engine.log  || true
+
+  docker:
+    name: Docker images build
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build

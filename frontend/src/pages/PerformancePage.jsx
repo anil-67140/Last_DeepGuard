@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { dashboardAPI } from "../utils/api";
+import InvestigatorFeedback from "../components/InvestigatorFeedback";
 import {
   PageHeader,
   Notice,
@@ -321,6 +322,10 @@ export default function PerformancePage() {
             </p>
           )}
         </div>
+      )}
+
+      {!data?.demoMode && (
+        <InvestigatorFeedback testPrecision={fm?.Precision} />
       )}
 
       {/* Model performance */}

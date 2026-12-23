@@ -111,7 +111,8 @@ export const uploadAPI = {
 export const analysisAPI = {
   getJobTransactions: (jobId, params) =>
     api.get(`/analysis/job/${jobId}`, { params }),
-  getTransaction: (txId) => api.get(`/analysis/transaction/${txId}`),
+  getTransaction: (txId, jobId) =>
+    api.get(`/analysis/transaction/${encodeURIComponent(txId)}`, { params: { jobId } }),
   exportJob: (jobId, format = "csv", filter) =>
     api.get(`/analysis/job/${jobId}/export`, {
       params: { format, filter },
@@ -142,6 +143,25 @@ export const dashboardAPI = {
   getOverview: () => api.get("/dashboard/overview"),
   // FR-12: model accuracy + system/processing-time analytics
   getPerformance: () => api.get("/dashboard/performance"),
+};
+
+// Case management + investigator feedback (see backend-node/src/routes/case.routes.js)
+const caseUrl = (jobId, txId) =>
+  `/cases/${encodeURIComponent(jobId)}/${encodeURIComponent(txId)}`;
+export const caseAPI = {
+  summary: () => api.get("/cases/summary"),
+  list: (params) => api.get("/cases", { params }),
+  get: (jobId, txId) => api.get(caseUrl(jobId, txId)),
+  update: (jobId, txId, change) => api.patch(caseUrl(jobId, txId), change),
+  bulk: (items, change) => api.post("/cases/bulk", { items, ...change }),
+  sar: (jobId, txId) => api.get(`${caseUrl(jobId, txId)}/sar`),
+  assignees: () => api.get("/cases/assignees"),
+  exportLabels: () => api.get("/cases/labels/export", { responseType: "blob" }),
+};
+
+export const accountAPI = {
+  profile: (account, jobId) =>
+    api.get(`/accounts/${encodeURIComponent(account)}`, { params: { jobId } }),
 };
 
 export const adminAPI = {

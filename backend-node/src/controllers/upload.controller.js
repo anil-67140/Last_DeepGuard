@@ -700,6 +700,8 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
       { new: true },
     ).lean();
     overviewCache.clear(); // a finished job must show up on the dashboard immediately
+    // a retried job re-inserted its transactions: put back the review state of alerts that already have a case
+    require("../services/case.service").syncMirrorForJob(jobId).catch((e) => console.warn("case sync:", e.message));
 
     io?.to(`job_${jobId}`).emit("completed", {
       jobId,

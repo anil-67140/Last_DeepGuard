@@ -23,6 +23,10 @@ const RULES = {
   "POST /api/admin/backups/run": "backup_created",
   "POST /api/admin/backups/:name/restore": "backup_restored",
   "DELETE /api/admin/backups/:name": "backup_deleted",
+  "PATCH /api/cases/:jobId/:transactionId": "case_updated",
+  "POST /api/cases/bulk": "case_bulk_updated",
+  "GET /api/cases/:jobId/:transactionId/sar": "sar_drafted",
+  "GET /api/cases/labels/export": "labels_exported",
 };
 
 const SENSITIVE = /password|token|secret|key/i;
@@ -49,7 +53,7 @@ function auditTrail(req, res, next) {
         email: req.user?.email || (isLogin ? String(req.body?.email || "").slice(0, 200) : undefined),
         role: req.userRole,
         action: finalAction,
-        target: params.jobId || params.userId || params.id || params.name || (req.file && req.file.originalname) || undefined,
+        target: (params.transactionId && `${params.jobId}/${params.transactionId}`) || params.jobId || params.userId || params.id || params.name || (req.file && req.file.originalname) || undefined,
         details: { method: req.method, path: req.originalUrl.split("?")[0], body: safeBody(req.body) },
         ip: req.ip,
         statusCode: res.statusCode,

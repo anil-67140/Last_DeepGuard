@@ -297,7 +297,7 @@ export function AccountsToInvestigate({ accounts }) {
     <div className="card">
       <Header
         title="Accounts to investigate"
-        sub="Senders with the most flagged transfers — click to see their transactions"
+        sub="Senders with the most flagged transfers — click one to open its account profile"
       />
       {rows.length ? (
         <div className="overflow-x-auto -mx-1">
@@ -315,8 +315,8 @@ export function AccountsToInvestigate({ accounts }) {
               {rows.map((a) => (
                 <tr
                   key={a.account}
-                  onClick={() => a.jobId && navigate(`/analysis/${a.jobId}?q=${encodeURIComponent(a.account)}`)}
-                  className={`border-b border-slate-800 last:border-0 ${a.jobId ? "cursor-pointer hover:bg-slate-800/60" : ""}`}
+                  onClick={() => navigate(`/accounts/${encodeURIComponent(a.account)}${a.jobId ? `?jobId=${encodeURIComponent(a.jobId)}` : ""}`)}
+                  className="border-b border-slate-800 last:border-0 cursor-pointer hover:bg-slate-800/60"
                 >
                   <td className="px-1 py-2 font-mono text-xs text-slate-200">{a.account}</td>
                   <td className="px-1 py-2">

@@ -4,6 +4,8 @@ import ShapDiverging from "./ShapDiverging";
 import ModelScoreBars from "./ModelScoreBars";
 import { LEVEL_COLORS } from "./riskBands";
 import { buildNarrative, NEXT_STEP } from "../../utils/featureLabels";
+import { Link } from "react-router-dom";
+import CaseReview from "../CaseReview";
 
 function Section({ title, children, hint }) {
   return (
@@ -22,7 +24,15 @@ function Section({ title, children, hint }) {
 }
 
 /** "Why was this transaction flagged?" — gauge, plain-English story, signed SHAP, model agreement. */
-export default function TxExplainPanel({ tx, threshold, onClose, onTrace }) {
+export default function TxExplainPanel({
+  tx,
+  threshold,
+  onClose,
+  onTrace,
+  jobId,
+  onCaseChange,
+  demo = false,
+}) {
   const color = LEVEL_COLORS[tx.riskLevel] || "#94a3b8";
   const hasSigned = tx.shapSigned && Object.keys(tx.shapSigned).length > 0;
   const hasAnyShap =
@@ -35,8 +45,8 @@ export default function TxExplainPanel({ tx, threshold, onClose, onTrace }) {
     threshold,
   });
   const facts = [
-    ["From", tx.account || "—", true],
-    ["To", tx.toAccount || "—", true],
+    ["From", tx.account || "—", true, tx.account],
+    ["To", tx.toAccount || "—", true, tx.toAccount],
     ["Amount", `$${(tx.amountPaid || 0).toLocaleString()}`],
     ["Method", tx.paymentFormat || "—"],
     [
@@ -124,6 +134,16 @@ export default function TxExplainPanel({ tx, threshold, onClose, onTrace }) {
           </Section>
         )}
 
+        {/* investigation */}
+        {!demo && jobId && (
+          <Section
+            title="Investigation"
+            hint="Take the case, write what you found and close it with a verdict. Verdicts measure how precise the model is on real work."
+          >
+            <CaseReview tx={tx} jobId={jobId} onChange={onCaseChange} compact />
+          </Section>
+        )}
+
         {/* shap */}
         {hasAnyShap && (
           <Section
@@ -145,13 +165,23 @@ export default function TxExplainPanel({ tx, threshold, onClose, onTrace }) {
         {/* facts */}
         <Section title="Transaction facts">
           <dl className="rounded-xl border border-slate-800 divide-y divide-slate-800">
-            {facts.map(([k, v, mono]) => (
+            {facts.map(([k, v, mono, acct]) => (
               <div key={k} className="flex justify-between gap-3 px-3 py-1.5">
                 <dt className="text-xs text-slate-500">{k}</dt>
                 <dd
                   className={`text-xs text-slate-200 text-right truncate ${mono ? "font-mono" : ""}`}
                 >
-                  {v}
+                  {acct && !demo ? (
+                    <Link
+                      to={`/accounts/${encodeURIComponent(acct)}${jobId ? `?jobId=${encodeURIComponent(jobId)}` : ""}`}
+                      className="text-sky-300 hover:underline"
+                      title="Open this account's profile"
+                    >
+                      {v}
+                    </Link>
+                  ) : (
+                    v
+                  )}
                 </dd>
               </div>
             ))}

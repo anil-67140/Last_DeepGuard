@@ -1,5 +1,5 @@
 # DeepGuard AI Engine — versions match the environment the models were trained / pickled in
-# (Python 3.10+ required: xgboost 3.x). Pin matters: the Isolation Forest pickle is from scikit-learn 1.6.1 and
+# (Python 3.12+ required: xgboost 3.4.1). Pin matters: the Isolation Forest pickle is from scikit-learn 1.6.1 and
 # xgboost_final.json was written by xgboost 3.4.1.
 fastapi==0.111.0
 uvicorn[standard]==0.29.0
