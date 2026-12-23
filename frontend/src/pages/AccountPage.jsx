@@ -208,7 +208,7 @@ export default function AccountPage() {
                 </span>
                 <p className="text-xs text-slate-400 mt-1.5 max-w-md">
                   Based on its riskiest transfer ({data.risk.maxRisk}), the share of its transfers that were flagged ({(data.risk.flaggedShare * 100).toFixed(1)}%)
-                  {data.risk.confirmedCases ? ` and ${data.risk.confirmedCases} confirmed fraud case(s)` : ""}.
+                  {data.risk.confirmedCases ? ` and ${data.risk.confirmedCases} confirmed fraud ${data.risk.confirmedCases === 1 ? "case" : "cases"}` : ""}.
                 </p>
               </div>
             </div>
@@ -222,8 +222,8 @@ export default function AccountPage() {
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <Kpi icon={IconTransfers} label="Sent" value={money(data.sent.amount)} sub={`${nf(data.sent.n)} transfers · ${nf(data.topReceivers.length)}${data.topReceivers.length >= 8 ? "+" : ""} receivers`} tone="#38bdf8" />
-            <Kpi icon={IconTransfers} label="Received" value={money(data.received.amount)} sub={`${nf(data.received.n)} transfers · ${nf(data.topSenders.length)}${data.topSenders.length >= 8 ? "+" : ""} senders`} tone="#2dd4bf" />
+            <Kpi icon={IconTransfers} label="Sent" value={money(data.sent.amount)} sub={`${nf(data.sent.n)} ${data.sent.n === 1 ? "transfer" : "transfers"} · ${nf(data.topReceivers.length)}${data.topReceivers.length >= 8 ? "+" : ""} ${data.topReceivers.length === 1 ? "receiver" : "receivers"}`} tone="#38bdf8" />
+            <Kpi icon={IconTransfers} label="Received" value={money(data.received.amount)} sub={`${nf(data.received.n)} ${data.received.n === 1 ? "transfer" : "transfers"} · ${nf(data.topSenders.length)}${data.topSenders.length >= 8 ? "+" : ""} ${data.topSenders.length === 1 ? "sender" : "senders"}`} tone="#2dd4bf" />
             <Kpi icon={IconFlag} label="Flagged transfers" value={nf(data.risk.flagged)} sub={`${money(data.sent.flaggedAmount + data.received.flaggedAmount)} involved`} tone="#ef4444" />
             <Kpi
               icon={IconMeter}

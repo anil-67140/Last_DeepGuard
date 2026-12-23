@@ -4,6 +4,23 @@ const Job = require("../models/Job.model");
 const { features: FEATURE_LABELS } = require("./featureLabels.json");
 
 const { STATUSES, VERDICTS } = Case;
+const { can } = require("../config/permissions");
+
+// A case may only be handed to someone whose role can work cases (admin / auditor). The role is read from the
+// profiles table (read-only lookup); if it cannot be read, the assignment is refused (fail closed).
+async function assertCanWorkCases(id) {
+  const { supabase } = require("../middleware/auth.middleware"); // lazy: avoids a require cycle at start-up
+  let role = null;
+  try {
+    const { data, error } = await supabase.from("profiles").select("role").eq("id", id).maybeSingle();
+    if (error) throw error;
+    role = data?.role || null;
+  } catch {
+    role = null;
+  }
+  if (!can(role, "cases:work"))
+    throw new CaseError(400, "This person cannot work cases (only admins and auditors can be assigned)");
+}
 
 const who = (req) => ({ id: req.user?.id, email: req.user?.email });
 
@@ -63,7 +80,25 @@ class CaseError extends Error {
  *   change = { status?, verdict?, assignee? ("me" | "none" | {id,email}), note? }
  * Rules: closing needs a verdict; a verdict closes the case; reopening clears the verdict.
  */
-async function applyChange(jobId, transactionId, change, req) {
+// Edits to the same case are queued one after another (read → change → save), so two people saving the same alert at
+// the same moment cannot overwrite each other's note or status. The backend runs as a single process (see
+// docker-compose.yml); every case write goes through applyChange.
+const caseLocks = new Map(); // "jobId:transactionId" -> tail of the queue
+
+function withCaseLock(key, fn) {
+  const prev = caseLocks.get(key) || Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.catch(() => {});
+  caseLocks.set(key, tail);
+  tail.then(() => { if (caseLocks.get(key) === tail) caseLocks.delete(key); });
+  return run;
+}
+
+function applyChange(jobId, transactionId, change, req) {
+  return withCaseLock(`${jobId}:${transactionId}`, () => applyChangeUnlocked(jobId, transactionId, change, req));
+}
+
+async function applyChangeUnlocked(jobId, transactionId, change, req) {
   try {
     return await applyChangeOnce(jobId, transactionId, change, req);
   } catch (err) {
@@ -109,6 +144,7 @@ async function applyChangeOnce(jobId, transactionId, change, req) {
             ? { id: assignee.id.slice(0, 64), email: String(assignee.email || "").slice(0, 200) }
             : undefined;
     if (next === undefined) throw new CaseError(400, "assignee must be 'me', 'none' or {id, email}");
+    if (next && next.id !== actor.id && next.id !== c.assignee?.id) await assertCanWorkCases(next.id);
     if ((c.assignee?.id || null) !== (next?.id || null)) {
       c.history.push({
         ...hist(actor),

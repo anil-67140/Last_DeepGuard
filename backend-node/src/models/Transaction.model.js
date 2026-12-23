@@ -45,7 +45,9 @@ const TransactionSchema = new mongoose.Schema(
 
     createdAt: { type: Date, default: Date.now },
   },
-  { timestamps: false },
+  // minimize: false keeps empty objects such as shapSigned: {} (rows scored without SHAP), so a backup restore
+  // writes back exactly what was stored
+  { timestamps: false, minimize: false },
 );
 
 // Compound index for graph traversal
