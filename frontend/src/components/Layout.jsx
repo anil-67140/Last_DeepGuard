@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState, useRef } from "react";
 import { Outlet, NavLink, useNavigate, useLocation } from "react-router-dom";
 import AppErrorBoundary from "./AppErrorBoundary";
 import CommandPalette from "./CommandPalette";
@@ -346,6 +346,15 @@ export default function Layout() {
     };
   }, [pathname]);
   const health = useBackendHealth();
+  // The backend came back: pages showing "Can't reach the server" (LoadError) load again by themselves.
+  const wasDown = useRef(false);
+  useEffect(() => {
+    if (health === "down") wasDown.current = true;
+    else if (wasDown.current && health !== "unknown") {
+      wasDown.current = false;
+      window.dispatchEvent(new Event("dg:backend-up"));
+    }
+  }, [health]);
 
   // desktop: collapse to an icon rail (remembered between visits)   mobile: slide-in drawer
   const [collapsed, setCollapsed] = useState(readCollapsed);

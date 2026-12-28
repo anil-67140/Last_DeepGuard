@@ -4,6 +4,7 @@ import InvestigatorFeedback from "../components/InvestigatorFeedback";
 import {
   PageHeader,
   Notice,
+  LoadError,
   SkeletonLine,
   SkeletonStats,
   SkeletonChart,
@@ -136,6 +137,7 @@ const f3 = (v) => (typeof v === "number" ? v.toFixed(3) : "—");
 export default function PerformancePage() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
   useEffect(() => {
     load();
@@ -146,8 +148,10 @@ export default function PerformancePage() {
     try {
       const res = await dashboardAPI.getPerformance();
       setData(res.data);
-    } catch {
-      setData(MOCK_PERFORMANCE);
+      setError(null);
+    } catch (err) {
+      setData(null);
+      setError(err);
     } finally {
       setLoading(false);
     }
@@ -169,6 +173,14 @@ export default function PerformancePage() {
       </div>
     );
   }
+
+  if (error)
+    return (
+      <div className="page">
+        <PageHeader icon={Gauge} title="Model performance" />
+        <LoadError error={error} onRetry={load} />
+      </div>
+    );
 
   const perf = data?.modelPerformance || {};
   const shap = data?.shapFeatureImportance || {};
@@ -223,8 +235,8 @@ export default function PerformancePage() {
 
       {data?.demoMode && (
         <Notice tone="warn">
-          AI Engine is offline or in demo mode — the figures below are a saved
-          snapshot of the last training run, not live data.
+          The AI engine is offline or has no trained models loaded, so model
+          accuracy can’t be shown right now.
         </Notice>
       )}
 
@@ -658,79 +670,3 @@ export default function PerformancePage() {
     </div>
   );
 }
-
-// Offline fallback: a snapshot of the REAL results of the last training run (DeepGuard_Training_Final.ipynb / GNN extra notebook),
-// shown only when the backend cannot be reached. Live numbers always come from the AI Engine's saved training outputs.
-const MOCK_PERFORMANCE = {
-  demoMode: true,
-  modelAvailable: false,
-  gnnAvailable: false,
-  modelPerformance: {
-    isolation_forest_roc_auc: 0.6726,
-    isolation_forest_avg_prec: 0.0026,
-    isolation_forest_f1: 0.0059,
-    isolation_forest_precision: 0.003,
-    isolation_forest_recall: 0.7501,
-    autoencoder_roc_auc: 0.8807,
-    autoencoder_avg_prec: 0.0164,
-    autoencoder_f1: 0.0466,
-    autoencoder_precision: 0.0263,
-    autoencoder_recall: 0.2087,
-    xgboost_roc_auc: 0.9921,
-    xgboost_avg_prec: 0.7406,
-    xgboost_f1: 0.7337,
-    xgboost_precision: 0.895,
-    xgboost_recall: 0.6216,
-    xgboost_ae_roc_auc: 0.992,
-    xgboost_ae_avg_prec: 0.7436,
-    xgboost_ae_f1: 0.7363,
-    xgboost_ae_precision: 0.8649,
-    xgboost_ae_recall: 0.6411,
-    xgboost_ae_mcc: 0.7442,
-    xgboost_if_roc_auc: 0.992,
-    xgboost_if_avg_prec: 0.743,
-    xgboost_if_f1: 0.7354,
-    xgboost_if_precision: 0.8694,
-    xgboost_if_recall: 0.6372,
-    xgboost_ae_if_roc_auc: 0.9919,
-    xgboost_ae_if_avg_prec: 0.7415,
-    xgboost_ae_if_f1: 0.7344,
-    xgboost_ae_if_precision: 0.8439,
-    xgboost_ae_if_recall: 0.65,
-  },
-  finalModel: {
-    key: "xgboost_ae",
-    label: "XGBoost + AE",
-    threshold: 0.4811,
-    n_features: 56,
-    test_metrics: {
-      Precision: 0.8649,
-      Recall: 0.6411,
-      F1: 0.7363,
-      AP_PR_AUC: 0.7436,
-      ROC_AUC: 0.992,
-      MCC: 0.7442,
-      TP: 1152,
-      FP: 180,
-      FN: 645,
-      TN: 1013692,
-    },
-  },
-  shapFeatureImportance: {
-    S_same_amt: 1.436,
-    Payment_Format_enc: 1.133,
-    Pair_n: 0.735,
-    AE_z0: 0.717,
-    S_dt_prev: 0.683,
-    AE_err: 0.63,
-    S_new_recv_rate: 0.447,
-    AE_z6: 0.361,
-  },
-  systemStats: {
-    totalJobsRun: 0,
-    totalTransactionsProcessed: 0,
-    avgProcessingTimeMs: 0,
-    maxProcessingTimeMs: 0,
-  },
-  recentJobsTrend: [],
-};

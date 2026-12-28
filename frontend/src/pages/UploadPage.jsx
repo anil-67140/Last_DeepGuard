@@ -29,8 +29,11 @@ import {
   EmptyState,
   timeAgo,
   nf,
+  LoadError,
+  UploadedBy,
   SkeletonLine,
 } from "../components/ui";
+import { useCan } from "../utils/permissions";
 import JobTime, { TimeBreakdown, useNow } from "../components/JobTime";
 import { formatDuration, getJobTiming, isActive } from "../utils/duration";
 
@@ -92,6 +95,8 @@ export default function UploadPage() {
   const navigate = useNavigate();
   const [jobFilter, setJobFilter] = useState("all");
   const [jobsLoaded, setJobsLoaded] = useState(false);
+  const [jobsError, setJobsError] = useState(null);
+  const seesAll = useCan("jobs:viewAll"); // admins also get the auditors' files in this list
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [localJobs, setLocalJobs] = useState([]);
@@ -187,9 +192,11 @@ export default function UploadPage() {
       const res = await uploadAPI.getJobs();
       const list = res.data || [];
       setLocalJobs(list);
+      setJobsError(null);
       list.filter(isActive).forEach((j) => joinJob(socketRef.current, j.jobId));
-    } catch {
+    } catch (err) {
       setLocalJobs([]);
+      setJobsError(err);
     } finally {
       setJobsLoaded(true);
     }
@@ -475,7 +482,9 @@ export default function UploadPage() {
       <div className="card-glass">
         <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
           <div>
-            <h3 className="section-title">Your analyses</h3>
+            <h3 className="section-title">
+              {seesAll ? "All analyses" : "Your analyses"}
+            </h3>
             <p className="section-sub">
               Live progress — jobs keep running if you leave this page.
             </p>
@@ -511,6 +520,12 @@ export default function UploadPage() {
               </div>
             ))}
           </div>
+        ) : jobsError ? (
+          <LoadError
+            error={jobsError}
+            onRetry={loadJobs}
+            className="!border-0 !shadow-none"
+          />
         ) : shownJobs.length === 0 ? (
           <EmptyState
             icon={Inbox}
@@ -540,6 +555,7 @@ export default function UploadPage() {
                         <Clock className="w-3 h-3" />
                         {timeAgo(job.createdAt)}
                       </span>
+                      <UploadedBy job={job} className="text-xs text-slate-500" />
                     </div>
                   </div>
 

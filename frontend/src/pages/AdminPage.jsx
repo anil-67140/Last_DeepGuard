@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import {
   PageHeader,
   Notice,
+  LoadError,
   SkeletonStats,
   SkeletonTable,
   SkeletonLine,
@@ -132,25 +133,27 @@ function OverviewTab() {
   const [stats, setStats] = useState(null);
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [demoReason, setDemoReason] = useState(null); // set when the numbers shown are NOT live data
+  const [error, setError] = useState(null);
 
-  useEffect(() => {
+  const load = () =>
     Promise.all([adminAPI.getStats(), adminAPI.getAllJobs()])
       .then(([s, j]) => {
         setStats(s.data);
         setJobs(Array.isArray(j.data) ? j.data : []);
+        setError(null);
       })
-      .catch((e) => {
-        setStats(MOCK_STATS);
-        setJobs(MOCK_JOBS);
-        setDemoReason(
-          e.response?.status === 429
-            ? "the API rate limit was hit"
-            : "the backend could not be reached",
-        );
-      })
+      .catch(setError)
       .finally(() => setLoading(false));
-  }, []);
+  // Live view of what everyone is uploading: quick refresh while a file is being processed, slower otherwise.
+  const running = jobs.some((j) => !["completed", "failed"].includes(j.status));
+  useEffect(() => {
+    load();
+    const t = setInterval(
+      () => document.visibilityState === "visible" && load(),
+      running ? 4000 : 20000,
+    );
+    return () => clearInterval(t);
+  }, [running]);
 
   if (loading)
     return (
@@ -160,13 +163,14 @@ function OverviewTab() {
       </div>
     );
 
+  if (!stats) return <LoadError error={error} onRetry={load} />;
+
   return (
     <div className="space-y-6">
-      {demoReason && (
-        <div className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300">
-          Showing <b>sample data</b>, not real results — {demoReason}. Refresh
-          in a few seconds.
-        </div>
+      {error && (
+        <Notice tone="warn">
+          Couldn’t refresh ({error.message}) Showing the last loaded data.
+        </Notice>
       )}
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
         {[
@@ -213,7 +217,7 @@ function OverviewTab() {
                 {[
                   "Job ID",
                   "File",
-                  "User",
+                  "Uploaded by",
                   "Total",
                   "Flagged",
                   "Status",
@@ -241,8 +245,15 @@ function OverviewTab() {
                   <td className="px-3 py-2 text-slate-200 max-w-36 truncate">
                     {job.originalName}
                   </td>
-                  <td className="px-3 py-2 font-mono text-slate-400">
-                    {job.userId?.slice(0, 8)}…
+                  <td className="px-3 py-2 text-slate-300" title={job.userId}>
+                    <span className="block max-w-48 truncate">
+                      {job.uploadedBy?.email || "removed account"}
+                    </span>
+                    {job.uploadedBy?.role && (
+                      <span className="text-slate-500 capitalize">
+                        {job.uploadedBy.role}
+                      </span>
+                    )}
                   </td>
                   <td className="px-3 py-2 text-slate-200">
                     {(job.totalTransactions || 0).toLocaleString()}
@@ -261,6 +272,8 @@ function OverviewTab() {
                       }`}
                     >
                       {job.status}
+                      {!["completed", "failed"].includes(job.status) &&
+                        ` ${Math.round(job.progress || 0)}%`}
                     </span>
                   </td>
                   <td
@@ -1459,29 +1472,3 @@ function LogsTab() {
     </div>
   );
 }
-
-const MOCK_STATS = {
-  totalJobs: 12,
-  totalTransactions: 520000,
-  totalFraud: 18420,
-};
-const MOCK_JOBS = [
-  {
-    jobId: "abc123",
-    originalName: "HI_Small_Trans.csv",
-    userId: "user001",
-    totalTransactions: 52000,
-    flaggedCount: 1842,
-    status: "completed",
-    createdAt: new Date(Date.now() - 3600000).toISOString(),
-  },
-  {
-    jobId: "def456",
-    originalName: "LI_Small_Trans.csv",
-    userId: "user002",
-    totalTransactions: 73430,
-    flaggedCount: 2000,
-    status: "completed",
-    createdAt: new Date(Date.now() - 86400000).toISOString(),
-  },
-];

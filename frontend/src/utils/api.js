@@ -53,6 +53,8 @@ api.interceptors.response.use(
     e.response = err.response;
     e.status = err.response?.status;
     e.isNetworkError = !err.response;
+    if (e.isNetworkError && !axios.isCancel(err))
+      window.dispatchEvent(new Event("dg:network-error"));
     return Promise.reject(e);
   },
 );

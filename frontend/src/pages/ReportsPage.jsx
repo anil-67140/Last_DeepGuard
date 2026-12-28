@@ -19,7 +19,8 @@ import toast from "react-hot-toast";
 import { IconReport } from "../components/icons";
 import {
   PageHeader,
-  Notice,
+  LoadError,
+  UploadedBy,
   EmptyState,
   MiniStat,
   Segmented,
@@ -35,7 +36,7 @@ export default function ReportsPage() {
   const canGenerate = can(role, "report:generate"); // FR-17: analysts are view-only
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [offline, setOffline] = useState(false);
+  const [error, setError] = useState(null);
   const [generating, setGenerating] = useState({});
   const [verifying, setVerifying] = useState({});
   const [verified, setVerified] = useState({}); // jobId -> { evidenceHash, reportGeneratedAt }
@@ -48,17 +49,11 @@ export default function ReportsPage() {
       .getJobs()
       .then((r) => {
         setJobs(r.data || []);
-        setOffline(false);
+        setError(null);
       })
       .catch((err) => {
-        // Sample cards only when the server is unreachable — and say so, instead of silently showing fake jobs.
-        if (err.isNetworkError) {
-          setJobs(MOCK_JOBS);
-          setOffline(true);
-        } else {
-          setJobs([]);
-          toast.error(err.message);
-        }
+        setJobs([]);
+        setError(err);
       })
       .finally(() => setLoading(false));
   };
@@ -121,19 +116,6 @@ export default function ReportsPage() {
         sub="Download a tamper-evident PDF for any completed analysis. Each report carries a SHA-256 evidence hash you can verify later."
       />
 
-      {offline && (
-        <Notice
-          tone="warn"
-          action={
-            <button className="btn-ghost !py-1 !px-2 text-xs" onClick={load}>
-              Retry
-            </button>
-          }
-        >
-          Backend unreachable — the cards below are <b>sample data</b>.
-        </Notice>
-      )}
-
       {totalCompleted > 0 && (
         <div className="flex items-center gap-3 flex-wrap fade-up">
           <div className="relative flex-1 min-w-[220px] max-w-sm">
@@ -185,6 +167,8 @@ export default function ReportsPage() {
             </div>
           ))}
         </div>
+      ) : error ? (
+        <LoadError error={error} onRetry={load} />
       ) : totalCompleted === 0 ? (
         <div className="card-glass">
           <EmptyState
@@ -241,6 +225,7 @@ export default function ReportsPage() {
                       <span className="text-slate-700">·</span>
                       {rate.toFixed(2)}% flagged
                     </p>
+                    <UploadedBy job={job} className="text-[11px] text-slate-500 mt-0.5 max-w-full" />
                   </div>
                 </div>
 
@@ -292,9 +277,7 @@ export default function ReportsPage() {
                   </button>
                   <button
                     onClick={() => verify(job.jobId)}
-                    disabled={
-                      !job.reportHash || verifying[job.jobId] || offline
-                    }
+                    disabled={!job.reportHash || verifying[job.jobId]}
                     title={
                       job.reportHash
                         ? "Show the evidence hash of the generated report"
@@ -312,7 +295,7 @@ export default function ReportsPage() {
                   {canGenerate && (
                     <button
                       onClick={() => downloadReport(job.jobId)}
-                      disabled={generating[job.jobId] || offline}
+                      disabled={generating[job.jobId]}
                       className="btn-primary flex-1 text-xs !px-3"
                     >
                       {generating[job.jobId] ? (
@@ -332,24 +315,3 @@ export default function ReportsPage() {
     </div>
   );
 }
-
-const MOCK_JOBS = [
-  {
-    jobId: "demo-1",
-    originalName: "HI_Small_Trans.csv",
-    status: "completed",
-    totalTransactions: 52000,
-    flaggedCount: 1842,
-    criticalCount: 289,
-    createdAt: new Date(Date.now() - 3600000).toISOString(),
-  },
-  {
-    jobId: "demo-2",
-    originalName: "LI_Small_Trans.csv",
-    status: "completed",
-    totalTransactions: 73430,
-    flaggedCount: 2000,
-    criticalCount: 412,
-    createdAt: new Date(Date.now() - 86400000).toISOString(),
-  },
-];

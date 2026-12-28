@@ -44,6 +44,8 @@ import {
 import {
   Notice,
   timeAgo,
+  LoadError,
+  UploadedBy,
   SkeletonLine,
   SkeletonStats,
   SkeletonChart,
@@ -248,7 +250,7 @@ export default function DashboardPage() {
   const [jobs, setJobs] = useState([]);
   const [threshold, setThreshold] = useState(null); // alert threshold 0-1 (from the AI engine)
   const [loading, setLoading] = useState(true);
-  const [demo, setDemo] = useState(false);
+  const [error, setError] = useState(null);
   const [queue, setQueue] = useState(null); // review queue counts from /cases/summary
   useEffect(() => {
     caseAPI
@@ -300,18 +302,9 @@ export default function DashboardPage() {
       let list = ovRes.data?.recentJobs;
       if (!Array.isArray(list)) list = (await uploadAPI.getJobs()).data || [];
       setJobs(list);
-      setDemo(false);
+      setError(null);
     } catch (e) {
-      setOverview(MOCK_OVERVIEW);
-      setJobs(MOCK_JOBS);
-      setThreshold(0.481);
-      setDemo(
-        e.response?.status === 429
-          ? "limit"
-          : e.response
-            ? { error: e.message }
-            : "offline",
-      );
+      setError(e); // numbers from an earlier successful load stay on screen, marked as not refreshed
     } finally {
       setLoading(false);
     }
@@ -382,6 +375,13 @@ export default function DashboardPage() {
   const findings = buildFindings({ totals, byLevel, insights });
 
   if (loading) return <Skeleton />;
+  if (!overview)
+    return (
+      <div className="page">
+        <h1 className="page-title text-[28px]">Dashboard</h1>
+        <LoadError error={error} onRetry={loadData} />
+      </div>
+    );
 
   const jobCount = totals.jobCount ?? jobs.length; // all-time number of analyses
   const flaggedPct =
@@ -411,7 +411,9 @@ export default function DashboardPage() {
             </span>
           </h1>
           <p className="page-sub">
-            Here’s what the models found across every analysis run so far.
+            {can(role, "jobs:viewAll")
+              ? "Here’s what the models found across every analysis run so far."
+              : "Here’s what the models found in the files you uploaded."}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -430,9 +432,9 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {demo && (
+      {error && (
         <Notice
-          tone={demo === "offline" ? "warn" : "error"}
+          tone="warn"
           action={
             <button
               onClick={loadData}
@@ -442,16 +444,12 @@ export default function DashboardPage() {
             </button>
           }
         >
-          {demo === "limit"
-            ? "The API rate limit was hit"
-            : demo === "offline"
-              ? "Backend unreachable"
-              : `The server returned an error (${demo.error})`}{" "}
-          — these numbers are <b>sample demo data</b>, not your real results.
+          Couldn’t refresh ({error.message}) These numbers are from the last
+          successful load.
         </Notice>
       )}
 
-      {!demo && pending > 0 && (
+      {pending > 0 && (
         <Notice tone="loading">
           Indexing {pending} earlier analysis{pending === 1 ? "" : "es"} in the
           background (one-time) — the charts will include{" "}
@@ -459,7 +457,7 @@ export default function DashboardPage() {
         </Notice>
       )}
 
-      {!demo && queue && queue.untriaged + queue.escalated > 0 && (
+      {queue && queue.untriaged + queue.escalated > 0 && (
         <div className="card px-4 py-3 flex items-center gap-3 flex-wrap fade-in">
           <span className="w-2 h-2 rounded-full bg-amber-400 flex-shrink-0" />
           <p className="text-[13px] text-slate-300 flex-1 min-w-0">
@@ -478,7 +476,7 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {!demo && jobs.length === 0 && (
+      {jobs.length === 0 && (
         <GettingStarted
           canUpload={canUpload}
           onStart={() => navigate("/upload")}
@@ -962,6 +960,7 @@ export default function DashboardPage() {
                       <p className="text-xs font-medium text-slate-200 truncate">
                         {job.originalName}
                       </p>
+                      <UploadedBy job={job} className="text-[11px] text-slate-500 mt-0.5 max-w-full" />
                       <p className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5">
                         <Clock className="w-3 h-3" />
                         {timeAgo(job.createdAt)}
@@ -1022,132 +1021,3 @@ export default function DashboardPage() {
     </div>
   );
 }
-
-/* ───────────────────────── demo data (shown only when the backend is unreachable) ───────────────────────── */
-const MOCK_OVERVIEW = {
-  totals: { totalTransactions: 125430, totalFlagged: 3842, totalCritical: 289 },
-  recentAlerts: [
-    {
-      transactionId: "TX-00142",
-      riskScore: 96.4,
-      riskLevel: "Critical",
-      fraudCategory: "High-Risk AML Typology",
-    },
-    {
-      transactionId: "TX-00891",
-      riskScore: 88.2,
-      riskLevel: "Critical",
-      fraudCategory: "Circular Transaction",
-    },
-    {
-      transactionId: "TX-02341",
-      riskScore: 82.1,
-      riskLevel: "High",
-      fraudCategory: "Suspicious Layering",
-    },
-    {
-      transactionId: "TX-05621",
-      riskScore: 76.3,
-      riskLevel: "High",
-      fraudCategory: "Unusual Transfer Volume",
-    },
-    {
-      transactionId: "TX-09210",
-      riskScore: 71.8,
-      riskLevel: "High",
-      fraudCategory: "Cryptocurrency Laundering",
-    },
-  ],
-  riskBreakdown: [
-    { _id: "Critical", count: 289 },
-    { _id: "High", count: 1204 },
-    { _id: "Medium", count: 2349 },
-    { _id: "Low", count: 121588 },
-  ],
-  categoryBreakdown: [
-    { _id: "High-Risk AML Typology", count: 1210 },
-    { _id: "Suspicious Layering", count: 940 },
-    { _id: "Circular Transaction", count: 780 },
-    { _id: "Unusual Transfer Volume", count: 610 },
-    { _id: "Cryptocurrency Laundering", count: 302 },
-  ],
-  scoreDistribution: [
-    { _id: 0, count: 98200 },
-    { _id: 10, count: 15400 },
-    { _id: 20, count: 5200 },
-    { _id: 30, count: 2600 },
-    { _id: 40, count: 1500 },
-    { _id: 50, count: 980 },
-    { _id: 60, count: 640 },
-    { _id: 70, count: 520 },
-    { _id: 80, count: 260 },
-    { _id: 90, count: 130 },
-  ],
-  insights: {
-    jobs: 3,
-    flaggedAmount: 48250000,
-    byFormat: [
-      { format: "Bitcoin", total: 3100, flagged: 410, rate: 0.1323 },
-      { format: "ACH", total: 21000, flagged: 1460, rate: 0.0695 },
-      { format: "Cash", total: 18000, flagged: 610, rate: 0.0339 },
-      { format: "Wire", total: 20100, flagged: 520, rate: 0.0259 },
-      { format: "Cheque", total: 30200, flagged: 512, rate: 0.017 },
-      { format: "Credit Card", total: 27000, flagged: 300, rate: 0.0111 },
-      { format: "Reinvestment", total: 6030, flagged: 30, rate: 0.005 },
-    ],
-    byHour: [
-      { hour: 0, total: 5200, flagged: 180 },
-      { hour: 1, total: 5200, flagged: 196 },
-      { hour: 2, total: 5200, flagged: 200 },
-      { hour: 3, total: 5200, flagged: 190 },
-      { hour: 4, total: 5200, flagged: 160 },
-      { hour: 5, total: 5200, flagged: 120 },
-      { hour: 6, total: 5200, flagged: 90 },
-      { hour: 7, total: 5200, flagged: 70 },
-      { hour: 8, total: 5200, flagged: 62 },
-      { hour: 9, total: 5200, flagged: 60 },
-      { hour: 10, total: 5200, flagged: 60 },
-      { hour: 11, total: 5200, flagged: 61 },
-      { hour: 12, total: 5200, flagged: 60 },
-      { hour: 13, total: 5200, flagged: 60 },
-      { hour: 14, total: 5200, flagged: 61 },
-      { hour: 15, total: 5200, flagged: 60 },
-      { hour: 16, total: 5200, flagged: 60 },
-      { hour: 17, total: 5200, flagged: 62 },
-      { hour: 18, total: 5200, flagged: 64 },
-      { hour: 19, total: 5200, flagged: 68 },
-      { hour: 20, total: 5200, flagged: 76 },
-      { hour: 21, total: 5200, flagged: 92 },
-      { hour: 22, total: 5200, flagged: 120 },
-      { hour: 23, total: 5200, flagged: 152 }
-    ],
-    topAccounts: [
-      { account: "8001A2C40", flagged: 41, amount: 2310000, maxScore: 96.4 },
-      { account: "80E1F4410", flagged: 33, amount: 1820000, maxScore: 91.2 },
-      { account: "8009D4F20", flagged: 27, amount: 940000, maxScore: 88.2 },
-      { account: "800A61B90", flagged: 19, amount: 512000, maxScore: 82.1 },
-    ],
-  },
-};
-const MOCK_JOBS = [
-  {
-    jobId: "demo-1",
-    originalName: "HI_Small_Trans.csv",
-    status: "completed",
-    flaggedCount: 1842,
-    criticalCount: 120,
-    totalTransactions: 52000,
-    averageRiskScore: 18.4,
-    createdAt: new Date(Date.now() - 3600000).toISOString(),
-  },
-  {
-    jobId: "demo-2",
-    originalName: "LI_Small_Trans.csv",
-    status: "completed",
-    flaggedCount: 2000,
-    criticalCount: 169,
-    totalTransactions: 73430,
-    averageRiskScore: 21.1,
-    createdAt: new Date(Date.now() - 86400000).toISOString(),
-  },
-];

@@ -14,7 +14,6 @@ import {
   ZoomOut,
   Maximize2,
   Download,
-  AlertTriangle,
   HelpCircle,
   X,
   FileDown,
@@ -25,6 +24,7 @@ import { graphAPI } from "../utils/api";
 import ExplainPanel from "../components/ExplainPanel";
 import { useTheme } from "../utils/theme";
 import { useCan } from "../utils/permissions";
+import { LoadError } from "../components/ui";
 import { saveBlob } from "../utils/api";
 import {
   buildModel,
@@ -430,7 +430,8 @@ export default function GraphPage() {
   const [direction, setDirection] = useState("both");
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState(null);
+  const [error, setError] = useState(null);
+  const [attempt, setAttempt] = useState(0); // Retry button
   const [selected, setSelected] = useState(null);
   const [activePattern, setActivePattern] = useState(null);
   const [showAmounts, setShowAmounts] = useState(null); // null = decide automatically from graph size
@@ -500,22 +501,20 @@ export default function GraphPage() {
     setLoading(true);
     setSelected(null);
     setActivePattern(null);
-    setNotice(null);
+    setError(null);
     graphAPI
       .getTransactionGraph(transactionId, hops, jobId, direction)
       .then((res) => alive && setData(res.data))
       .catch((err) => {
         if (!alive) return;
-        setNotice(
-          err.response?.data?.error || "The server could not be reached.",
-        );
-        setData(demoGraph(transactionId, hops));
+        setData(null);
+        setError(err);
       })
       .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
     };
-  }, [transactionId, hops, direction, jobId]);
+  }, [transactionId, hops, direction, jobId, attempt]);
 
   const model = useMemo(() => (data ? buildModel(data) : null), [data]);
   const elements = useMemo(() => (model ? toElements(model) : []), [model]);
@@ -995,16 +994,6 @@ export default function GraphPage() {
           </span>
         </div>
       )}
-      {notice && (
-        <div
-          role="status"
-          className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/30 text-xs text-amber-200 flex items-center gap-2"
-        >
-          <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" /> Showing
-          example data, not your results. {notice}
-        </div>
-      )}
-
       <div className="flex-1 flex min-h-0">
         <div className="flex-1 flex flex-col min-w-0">
         <div
@@ -1034,6 +1023,15 @@ export default function GraphPage() {
               </span>
             ))}
           </div>
+          {error && !loading && (
+            <div className="absolute inset-0 z-10 flex items-center justify-center p-6">
+              <LoadError
+                error={error}
+                onRetry={() => setAttempt((n) => n + 1)}
+                className="w-full max-w-md"
+              />
+            </div>
+          )}
           {loading && (
             <div
               className="absolute inset-0 flex items-center justify-center bg-slate-950/50"
@@ -1090,108 +1088,10 @@ export default function GraphPage() {
             onPattern={clearFinding}
             collapsed={panelCollapsed}
             onToggle={togglePanel}
-            jobId={notice ? null : jobId || data.focus?.jobId}
+            jobId={jobId || data.focus?.jobId}
           />
         )}
       </div>
     </div>
   );
-}
-
-// Example trail shown only when the API is unreachable (clearly labelled in the page).
-function demoGraph(txId, hops) {
-  const A = "8001A2C40",
-    B = "8003B7E10",
-    C = "8009D4F20";
-  const t = (
-    id,
-    s,
-    r,
-    amount,
-    riskScore,
-    riskLevel,
-    format = "Wire",
-    fraudCategory = "Clean",
-    min = 0,
-    hop = 1,
-  ) => ({
-    id,
-    source: s,
-    target: r,
-    amount,
-    riskScore,
-    riskLevel,
-    isFraud: riskScore >= 70,
-    format,
-    currency: "US Dollar",
-    fraudCategory,
-    fromBank: "First Bank",
-    toBank: "Metro Bank",
-    timestamp: new Date(Date.UTC(2022, 8, 1, 10, min)).toISOString(),
-    hop,
-  });
-  const edges = [
-    t(txId, A, B, 120000, 92, "Critical", "Wire", "Circular Transaction", 0, 0),
-    t("d2", B, C, 115000, 85, "Critical", "Wire", "Suspicious Layering", 12, 2),
-    t(
-      "d3",
-      C,
-      A,
-      110000,
-      90,
-      "Critical",
-      "Bitcoin",
-      "Cryptocurrency Laundering",
-      25,
-      3,
-    ),
-    t("d4", A, A, 5000, 62, "Medium", "Cheque", "Unusual Transfer Volume", 31),
-    t("d5", A, A, 5000, 64, "Medium", "Cheque", "Unusual Transfer Volume", 33),
-    ...["D", "E", "F", "G"].map((x, i) =>
-      t(
-        `d${6 + i}`,
-        A,
-        `800${x}5C0${i}1`,
-        8000 * (i + 1),
-        18 + i * 4,
-        "Low",
-        "ACH",
-        "Clean",
-        40 + i,
-      ),
-    ),
-    t("d10", "H0007F3A1", A, 30000, 22, "Low", "ACH", "Clean", 3),
-  ];
-  return {
-    originAccount: A,
-    originBank: "First Bank",
-    depth: hops,
-    direction: "both",
-    totalTransactions: edges.length,
-    truncated: false,
-    edges,
-    focus: {
-      transactionId: txId,
-      account: A,
-      toAccount: B,
-      amountPaid: 120000,
-      paymentCurrency: "US Dollar",
-      paymentFormat: "Wire",
-      timestamp: edges[0].timestamp,
-      riskScore: 92,
-      riskLevel: "Critical",
-      fraudCategory: "Circular Transaction",
-      isolationForestScore: 81,
-      autoencoderScore: 88,
-      gnnScore: null,
-      shapValues: {
-        Log_Amount_Paid: 0.31,
-        S_passthru: 0.18,
-        Is_Round_Amount: 0.12,
-        S_uniq_recv: 0.09,
-        Is_Cross_Bank: 0.06,
-        R_out_in_ratio: 0.05,
-      },
-    },
-  };
 }

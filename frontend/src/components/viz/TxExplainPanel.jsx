@@ -31,7 +31,6 @@ export default function TxExplainPanel({
   onTrace,
   jobId,
   onCaseChange,
-  demo = false,
 }) {
   const color = LEVEL_COLORS[tx.riskLevel] || "#94a3b8";
   const hasSigned = tx.shapSigned && Object.keys(tx.shapSigned).length > 0;
@@ -135,7 +134,7 @@ export default function TxExplainPanel({
         )}
 
         {/* investigation */}
-        {!demo && jobId && (
+        {jobId && (
           <Section
             title="Investigation"
             hint="Take the case, write what you found and close it with a verdict. Verdicts measure how precise the model is on real work."
@@ -171,7 +170,7 @@ export default function TxExplainPanel({
                 <dd
                   className={`text-xs text-slate-200 text-right truncate ${mono ? "font-mono" : ""}`}
                 >
-                  {acct && !demo ? (
+                  {acct ? (
                     <Link
                       to={`/accounts/${encodeURIComponent(acct)}${jobId ? `?jobId=${encodeURIComponent(jobId)}` : ""}`}
                       className="text-sky-300 hover:underline"

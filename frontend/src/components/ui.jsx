@@ -1,4 +1,6 @@
 // Small shared building blocks so every page looks and behaves the same way.
+import { useEffect, useRef } from "react";
+import { useSelector } from "react-redux";
 import { formatDistanceToNow } from "date-fns";
 import {
   AlertTriangle,
@@ -6,6 +8,9 @@ import {
   CheckCircle2,
   XCircle,
   Loader2,
+  RefreshCw,
+  UserRound,
+  WifiOff,
 } from "lucide-react";
 
 /** Page title row: title, one-line description and actions on the right.
@@ -45,7 +50,53 @@ const NOTICE_TONES = {
   },
 };
 
-/** Inline banner for status messages (offline, demo data, background work …). */
+/** Shown in place of a page's data when it could not be loaded. Never fill the gap with made-up numbers.
+ *  Loads again by itself once the backend is back (Layout fires "dg:backend-up"). */
+export function LoadError({ error, onRetry, className = "" }) {
+  const offline = !!error?.isNetworkError;
+  const retry = useRef(onRetry);
+  retry.current = onRetry;
+  useEffect(() => {
+    const again = () => retry.current?.();
+    window.addEventListener("dg:backend-up", again);
+    return () => window.removeEventListener("dg:backend-up", again);
+  }, []);
+  return (
+    <div className={`card ${className}`} role="alert">
+      <EmptyState
+        icon={offline ? WifiOff : AlertTriangle}
+        title={offline ? "Can't reach the server" : "This couldn't be loaded"}
+        action={
+          onRetry && (
+            <button className="btn-primary" onClick={onRetry}>
+              <RefreshCw className="w-4 h-4" /> Retry
+            </button>
+          )
+        }
+      >
+        {offline
+          ? "The DeepGuard backend is not responding, so there is nothing to show yet. Your saved analyses are not affected."
+          : error?.message}
+      </EmptyState>
+    </div>
+  );
+}
+
+/** Who uploaded a file: "name@bank.com · auditor". Nothing for the user's own files. */
+export function UploadedBy({ job, className = "" }) {
+  const me = useSelector((s) => s.auth.user?.id);
+  if (!job?.userId || job.userId === me) return null;
+  const { email, role } = job.uploadedBy || {};
+  return (
+    <span className={`inline-flex items-center gap-1 min-w-0 ${className}`} title={`Uploaded by ${email || "a removed account"}`}>
+      <UserRound className="w-3 h-3 flex-shrink-0" />
+      <span className="truncate">{email || "removed account"}</span>
+      {role && <span className="flex-shrink-0 capitalize">· {role}</span>}
+    </span>
+  );
+}
+
+/** Inline banner for status messages (background work, errors …). */
 export function Notice({ tone = "info", children, action, className = "" }) {
   const { cls, Icon } = NOTICE_TONES[tone] || NOTICE_TONES.info;
   return (
@@ -238,14 +289,10 @@ export function SkeletonList({ rows = 4, className = "" }) {
 
 /** Shown while a page's code (or the session) is loading: the outline of a page, not a spinner. */
 export function PageLoader({ full = false }) {
+  // Same outline index.html shows before React starts, so nothing jumps in between (static markup, no user data).
   if (full)
     return (
-      <div className="min-h-screen flex items-center justify-center" role="status" aria-live="polite">
-        <div className="flex flex-col items-center gap-3">
-          <span className="w-8 h-8 rounded-lg bg-navy-600 animate-pulse" />
-          <span className="text-xs text-slate-500">Loading…</span>
-        </div>
-      </div>
+      <div dangerouslySetInnerHTML={{ __html: window.__bootSkeleton?.() || "" }} />
     );
   return (
     <div className="page" role="status" aria-live="polite" aria-label="Loading">

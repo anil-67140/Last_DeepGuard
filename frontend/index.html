@@ -24,13 +24,88 @@
       /* shown until React mounts */
       html { background: #0a0d14; }
       html.light { background: #f5f6f8; }
-      #boot { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
-      #boot i { width: 32px; height: 32px; border-radius: 8px; background: #13315c; animation: bp 1.2s ease-in-out infinite; }
-      @keyframes bp { 50% { opacity: .45 } }
+      .bt { --s: #0f141f; --l: #252d3d; --b: #1c2331; --p: #0a0d14; position: fixed; inset: 0; display: flex; background: var(--p); overflow: hidden; }
+      html.light .bt { --s: #ffffff; --l: #e2e5ea; --b: #e7eaef; --p: #f5f6f8; }
+      .bt i { display: block; flex-shrink: 0; height: 12px; border-radius: 6px; background: var(--b); animation: bt 1.4s ease-in-out infinite; }
+      @keyframes bt { 50% { opacity: .5 } }
+      @media (prefers-reduced-motion: reduce) { .bt i { animation: none } }
+      .bt-card { background: var(--s); border: 1px solid var(--l); border-radius: 12px; padding: 20px; }
+      .bt-row { display: flex; align-items: center; gap: 12px; }
+      .bt-form { box-sizing: border-box; width: 46%; padding: 32px 80px; background: var(--s); display: flex; flex-direction: column; }
+      .bt-form > div:last-child { width: 100%; max-width: 380px; margin: auto 0; }
+      .bt-info { flex: 1; border-left: 1px solid var(--l); display: flex; align-items: center; justify-content: center; padding: 48px; }
+      .bt-info > div { width: 100%; max-width: 560px; }
+      .bt-side { box-sizing: border-box; width: 240px; padding: 16px; background: var(--s); border-right: 1px solid var(--l); }
+      .bt-main { flex: 1; min-width: 0; }
+      .bt-top { height: 64px; box-sizing: border-box; padding: 0 24px; background: var(--s); border-bottom: 1px solid var(--l); }
+      .bt-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin: 24px 0 16px; }
+      @media (max-width: 1023px) { .bt-info { display: none } .bt-form { width: 100%; padding: 32px 24px } .bt-form > div:last-child { margin: auto } .bt-grid { grid-template-columns: 1fr 1fr } }
+      @media (max-width: 767px) { .bt-side { display: none } }
     </style>
   </head>
   <body>
-    <div id="root"><div id="boot"><i></i></div></div>
+    <div id="root"></div>
+    <!-- Loading placeholders in the shape of the page that is about to appear. Also used by PageLoader (components/ui.jsx). -->
+    <template id="boot-login">
+      <div class="bt" role="status" aria-label="Loading">
+        <div class="bt-form">
+          <div class="bt-row"><i style="width:32px;height:32px"></i><i style="width:96px"></i></div>
+          <div>
+            <i style="width:140px;height:32px"></i>
+            <i style="width:90%;margin-top:16px"></i><i style="width:55%;margin-top:8px"></i>
+            <i style="width:80px;margin-top:36px"></i><i style="width:100%;height:44px;margin-top:8px"></i>
+            <i style="width:70px;margin-top:22px"></i><i style="width:100%;height:44px;margin-top:8px"></i>
+            <i style="width:100%;height:44px;margin-top:22px"></i>
+            <i style="width:180px;margin-top:26px"></i>
+          </div>
+        </div>
+        <div class="bt-info">
+          <div>
+            <i style="width:200px"></i><i style="width:92%;height:36px;margin-top:16px"></i><i style="width:60%;height:36px;margin-top:10px"></i>
+            <i style="width:80%;margin-top:22px"></i><i style="width:70%;margin-top:8px"></i>
+            <div class="bt-card" style="margin-top:36px">
+              <i style="width:120px"></i>
+              <i style="width:100%;height:28px;margin-top:18px"></i><i style="width:100%;height:28px;margin-top:12px"></i>
+              <i style="width:100%;height:28px;margin-top:12px"></i><i style="width:100%;height:28px;margin-top:12px"></i>
+            </div>
+          </div>
+        </div>
+      </div>
+    </template>
+    <template id="boot-app">
+      <div class="bt" role="status" aria-label="Loading">
+        <div class="bt-side">
+          <div class="bt-row"><i style="width:32px;height:32px"></i><i style="width:96px"></i></div>
+          <i style="width:100%;height:36px;margin:32px 0 28px"></i>
+          <i style="width:70%;margin-top:22px"></i><i style="width:55%;margin-top:22px"></i><i style="width:65%;margin-top:22px"></i>
+          <i style="width:50%;margin-top:22px"></i><i style="width:60%;margin-top:22px"></i>
+        </div>
+        <div class="bt-main">
+          <div class="bt-top bt-row"><i style="width:120px"></i><i style="width:32px;height:32px;border-radius:50%;margin-left:auto"></i></div>
+          <div style="padding:24px">
+            <i style="width:240px;height:28px"></i><i style="width:50%;margin-top:14px"></i>
+            <div class="bt-grid">
+              <div class="bt-card"><i style="width:60%"></i><i style="width:75%;height:26px;margin-top:14px"></i></div>
+              <div class="bt-card"><i style="width:60%"></i><i style="width:75%;height:26px;margin-top:14px"></i></div>
+              <div class="bt-card"><i style="width:60%"></i><i style="width:75%;height:26px;margin-top:14px"></i></div>
+              <div class="bt-card"><i style="width:60%"></i><i style="width:75%;height:26px;margin-top:14px"></i></div>
+            </div>
+            <div class="bt-card"><i style="width:160px"></i><i style="width:100%;height:240px;margin-top:18px"></i></div>
+          </div>
+        </div>
+      </div>
+    </template>
+    <script>
+      // Signed in (Supabase keeps the session in localStorage) → outline of the app; otherwise → outline of the login page.
+      window.__bootSkeleton = function () {
+        var signedIn = false;
+        try {
+          signedIn = Object.keys(localStorage).some(function (k) { return /^sb-.+-auth-token$/.test(k); });
+        } catch (e) {}
+        return document.getElementById(signedIn ? "boot-app" : "boot-login").innerHTML;
+      };
+      document.getElementById("root").innerHTML = window.__bootSkeleton();
+    </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

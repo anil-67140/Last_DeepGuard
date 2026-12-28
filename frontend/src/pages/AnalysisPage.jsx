@@ -11,6 +11,9 @@ import {
 } from "../utils/api";
 import {
   Notice,
+  PageHeader,
+  LoadError,
+  UploadedBy,
   Segmented,
   EmptyState,
   IntegrityVerdict,
@@ -112,13 +115,12 @@ export default function AnalysisPage() {
   const initialQ = (params.get("q") || "").trim();
   const [search, setSearch] = useState(initialQ); // applied (debounced) search
   const [searchInput, setSearchInput] = useState(initialQ); // what is typed
-  const [loadError, setLoadError] = useState(null); // a real server error (not "offline")
+  const [loadError, setLoadError] = useState(null); // why the analysis could not be loaded
   const [loading, setLoading] = useState(true);
   const [selectedTx, setSelectedTx] = useState(null);
   const [showTime, setShowTime] = useState(false); // "where did the time go" panel
   const [generatingReport, setGeneratingReport] = useState(false);
   const [threshold, setThreshold] = useState(null); // alert threshold (0-1) from the AI engine — for the gauge marker
-  const [demoData, setDemoData] = useState(false); // true when the API was unreachable and sample data is shown
 
   const LIMIT = 50;
 
@@ -145,14 +147,7 @@ export default function AnalysisPage() {
       const res = await uploadAPI.getJobStatus(jobId);
       setJob(res.data);
     } catch (err) {
-      // Sample data only when the server can't be reached at all — a real error (404, 403 …) is shown as such.
-      if (err.isNetworkError) {
-        setJob(MOCK_JOB);
-        setDemoData(true);
-      } else {
-        setLoadError(err.message);
-        setJob((j) => j || { originalName: "Analysis not available" });
-      }
+      setLoadError(err);
     }
   };
 
@@ -184,15 +179,9 @@ export default function AnalysisPage() {
       setTotal(res.data.total || 0);
     } catch (err) {
       if (id !== reqId.current) return;
-      if (err.isNetworkError) {
-        setTransactions(MOCK_TRANSACTIONS);
-        setTotal(MOCK_TRANSACTIONS.length);
-        setDemoData(true);
-      } else {
-        setTransactions([]);
-        setTotal(0);
-        setLoadError(err.message);
-      }
+      setTransactions([]);
+      setTotal(0);
+      setLoadError(err);
     } finally {
       if (id === reqId.current) setLoading(false);
     }
@@ -295,10 +284,30 @@ export default function AnalysisPage() {
       Low: "badge-low",
     })[level] || "badge-low";
 
-  // Until the job has loaded, show placeholders — never the sample job (it used to flash "HI_Small_Trans.csv").
+  // Until the job has loaded, show placeholders.
   const j = job || {};
   const jobLoading = !job;
   const pages = Math.max(1, Math.ceil(total / LIMIT));
+  const retryLoad = () => {
+    setLoadError(null);
+    loadJob();
+    loadTransactions();
+  };
+
+  if (loadError && !job)
+    return (
+      <div className="page">
+        <PageHeader
+          title="Analysis"
+          actions={
+            <button className="btn-secondary" onClick={() => navigate(-1)}>
+              <ChevronLeft className="w-4 h-4" /> Go back
+            </button>
+          }
+        />
+        <LoadError error={loadError} onRetry={retryLoad} />
+      </div>
+    );
 
   return (
     <div className="flex h-full">
@@ -339,6 +348,7 @@ export default function AnalysisPage() {
                     ).toLocaleString()}{" "}
                     High
                   </span>
+                  <UploadedBy job={j} />
                 </p>
               </div>
             )}
@@ -354,7 +364,7 @@ export default function AnalysisPage() {
                 <button
                   key={f}
                   onClick={() => handleExport(f)}
-                  disabled={exporting || demoData}
+                  disabled={exporting}
                   className="text-xs font-semibold text-slate-200 px-3 py-1.5 rounded-lg hover:bg-slate-700 disabled:opacity-40 flex items-center gap-1.5 uppercase"
                   title={`Download ${filter !== "all" ? `the ${filter} rows` : "all rows"} as ${f.toUpperCase()}`}
                 >
@@ -390,7 +400,7 @@ export default function AnalysisPage() {
             {canGenerate && (
               <button
                 onClick={handleDownloadReport}
-                disabled={generatingReport || demoData}
+                disabled={generatingReport}
                 className="btn-primary text-xs !py-2"
               >
                 {generatingReport ? (
@@ -432,30 +442,20 @@ export default function AnalysisPage() {
           </div>
         )}
 
-        {demoData && (
-          <Notice tone="warn" className="mx-4 sm:mx-6 mt-4">
-            Backend unreachable — showing randomly generated <b>sample data</b>,
-            not real analysis results.
-          </Notice>
-        )}
-        {loadError && !demoData && (
+        {loadError && (
           <Notice
             tone="error"
             className="mx-4 sm:mx-6 mt-4"
             action={
               <button
                 className="btn-ghost !py-1 !px-2 text-xs"
-                onClick={() => {
-                  setLoadError(null);
-                  loadJob();
-                  loadTransactions();
-                }}
+                onClick={retryLoad}
               >
                 Retry
               </button>
             }
           >
-            {loadError}
+            {loadError.message}
           </Notice>
         )}
 
@@ -784,7 +784,6 @@ export default function AnalysisPage() {
             navigate(`/graph/${selectedTx.transactionId}?jobId=${jobId}`)
           }
           jobId={jobId}
-          demo={demoData}
           onCaseChange={(c) => {
             const patch = { reviewStatus: c.status, reviewVerdict: c.verdict };
             setTransactions((list) =>
@@ -801,54 +800,3 @@ export default function AnalysisPage() {
     </div>
   );
 }
-
-// Demo data
-const MOCK_JOB = {
-  jobId: "demo-1",
-  originalName: "HI_Small_Trans.csv",
-  totalTransactions: 52000,
-  flaggedCount: 1842,
-  criticalCount: 289,
-  averageRiskScore: 18.4,
-};
-const MOCK_TRANSACTIONS = Array.from({ length: 20 }, (_, i) => ({
-  transactionId: `TX-${String(i + 1).padStart(5, "0")}`,
-  account: `ACC${Math.floor(Math.random() * 9000) + 1000}`,
-  toAccount: `ACC${Math.floor(Math.random() * 9000) + 1000}`,
-  amountPaid: Math.round(Math.random() * 500000),
-  amountReceived: Math.round(Math.random() * 500000),
-  paymentFormat: ["Wire", "ACH", "Bitcoin", "Cheque"][
-    Math.floor(Math.random() * 4)
-  ],
-  paymentCurrency: "USD",
-  receivingCurrency: ["USD", "EUR", "BTC"][Math.floor(Math.random() * 3)],
-  riskScore: Math.round(Math.random() * 100 * 10) / 10,
-  riskLevel: ["Critical", "High", "Medium", "Low"][
-    Math.floor(Math.random() * 4)
-  ],
-  isFraud: Math.random() > 0.5,
-  isolationForestScore: Math.round(Math.random() * 100 * 10) / 10,
-  autoencoderScore: Math.round(Math.random() * 100 * 10) / 10,
-  fraudCategory: [
-    "High-Risk AML Typology",
-    "Circular Transaction",
-    "Suspicious Layering",
-    "Clean",
-  ][Math.floor(Math.random() * 4)],
-  shapValues: {
-    S_out_cnt_24h: 0.38,
-    Log_Amount_Paid: 0.22,
-    S_passthru: 0.16,
-    Payment_Format_enc: 0.12,
-    Hour: 0.07,
-    DayOfWeek: 0.05,
-  },
-  shapSigned: {
-    S_out_cnt_24h: 1.4,
-    Log_Amount_Paid: 0.8,
-    S_passthru: 0.5,
-    Payment_Format_enc: 0.3,
-    Hour: -0.3,
-    DayOfWeek: -0.1,
-  },
-}));
