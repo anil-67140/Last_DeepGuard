@@ -5,6 +5,8 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
+    // The backend only accepts http://localhost:5173 (CORS), so stop with an error instead of moving to 5174.
+    strictPort: true,
     proxy: {
       '/api': { target: 'http://localhost:4000', changeOrigin: true }
     }

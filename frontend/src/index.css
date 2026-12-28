@@ -129,6 +129,12 @@ html.light {
     @apply text-sm text-slate-300 font-medium block mb-1.5;
   }
 
+  /* Edge draws its own show/clear buttons in password fields; the app has its own eye button. */
+  input[type="password"]::-ms-reveal,
+  input[type="password"]::-ms-clear {
+    display: none;
+  }
+
   /* Segmented control (filters / tabs) */
   .segmented {
     @apply inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-800 border border-slate-700;

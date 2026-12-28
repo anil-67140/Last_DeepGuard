@@ -7,6 +7,7 @@ import toast from "react-hot-toast";
 import { Eye, EyeOff, Loader2, MailCheck } from "lucide-react";
 import { BrandMark, IconLock, IconSun, IconMoon } from "../components/icons";
 import { useTheme } from "../utils/theme";
+import { prefetchRoute } from "./lazy";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -20,6 +21,12 @@ export default function LoginPage() {
   const [theme, , setThemePref] = useTheme();
   const dispatch = useDispatch();
   const navigate = useNavigate();
+
+  // Load the dashboard's code while the user types, so it opens right after sign-in.
+  useEffect(() => {
+    const t = setTimeout(() => prefetchRoute("/dashboard"), 300);
+    return () => clearTimeout(t);
+  }, []);
 
   // Already signed in (e.g. just came back from the email-confirmation link) -> go to the dashboard.
   useEffect(() => {
