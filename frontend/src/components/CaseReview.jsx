@@ -155,10 +155,10 @@ export default function CaseReview({ tx, jobId, onChange, compact = false }) {
   useEffect(() => {
     if (!canAssign) return;
     caseAPI
-      .assignees()
+      .assignees(job)
       .then((r) => setPeople(r.data || []))
       .catch(() => setPeople([]));
-  }, [canAssign]);
+  }, [canAssign, job]);
 
   const save = async (change, label) => {
     setBusy(label);

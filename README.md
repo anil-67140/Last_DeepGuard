@@ -272,7 +272,7 @@ Detection is only half of AML work; the other half is people checking alerts. De
 
 | Feature | What it does | Where |
 | --- | --- | --- |
-| **Cases** | One queue of every flagged transaction from every analysis, highest risk first. Admins and auditors take a case, escalate it, add notes, assign it to a colleague and close it as *confirmed fraud* or *false alarm* (also in bulk); analysts follow cases read-only. Sidebar badge shows how many alerts are waiting. Permissions `cases:view` / `cases:work` in `config/permissions.js`; with `SHARED_HISTORY=false` users only see alerts from their own uploads. | `routes/case.routes.js`, `services/case.service.js`, `CasesPage.jsx`, `CaseReview.jsx` |
+| **Cases** | One queue of every flagged transaction from every analysis, highest risk first. Admins and auditors take a case, escalate it, add notes, assign it to a colleague and close it as *confirmed fraud* or *false alarm* (also in bulk); analysts follow cases read-only. Sidebar badge shows how many alerts are waiting. Permissions `cases:view` / `cases:work` in `config/permissions.js`; auditors only see alerts from their own uploads. | `routes/case.routes.js`, `services/case.service.js`, `CasesPage.jsx`, `CaseReview.jsx` |
 | **Review inside the explanation** | The SHAP panel on the analysis page has an *Investigation* block, so an alert can be judged right where its explanation is. | `TxExplainPanel.jsx` |
 | **Investigator feedback** | Verdicts measure the model's precision on real work and show it next to the test-set precision (by risk band and typology). They export as labelled CSV (`model score`, `verdict`, `label`) to retrain the model: a human-in-the-loop loop. | `GET /api/cases/summary`, `/api/cases/labels/export`, `InvestigatorFeedback.jsx` |
 | **SAR draft** | One click builds a Suspicious Activity Report draft from the stored evidence: subjects, transaction, SHAP reasons in plain English, related flagged transfers, investigation notes. Copy or download. | `GET /api/cases/:jobId/:txId/sar` |
@@ -321,7 +321,7 @@ Mapped against the 20 functional requirements of Activity #3.
 | Upload a file for analysis                                  |  ✅   |   ✅    |   ❌    |
 | Generate / download the PDF forensic report                 |  ✅   |   ✅    |   ❌    |
 | Export raw data (CSV / JSON), incl. money-trail CSV         |  ✅   |   ✅    |   ❌    |
-| See every job even when `SHARED_HISTORY=false`              |  ✅   |   ❌    |   ❌    |
+| See every uploaded file (an auditor sees only their own)    |  ✅   |   ❌    |   ✅    |
 | Admin panel: users & roles, model settings, logs, audit, backups | ✅ | ❌ | ❌ |
 
 New sign-ups start as **analyst** (view-only); an admin promotes them from the Admin panel. A missing or unknown role is

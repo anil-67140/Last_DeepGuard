@@ -5,10 +5,11 @@ const { features: FEATURE_LABELS } = require("./featureLabels.json");
 
 const { STATUSES, VERDICTS } = Case;
 const { can } = require("../config/permissions");
+const { canSeeJob } = require("./jobScope");
 
 // A case may only be handed to someone whose role can work cases (admin / auditor). The role is read from the
 // profiles table (read-only lookup); if it cannot be read, the assignment is refused (fail closed).
-async function assertCanWorkCases(id) {
+async function assertCanWorkCases(id, jobId) {
   const { supabase } = require("../middleware/auth.middleware"); // lazy: avoids a require cycle at start-up
   let role = null;
   try {
@@ -20,6 +21,9 @@ async function assertCanWorkCases(id) {
   }
   if (!can(role, "cases:work"))
     throw new CaseError(400, "This person cannot work cases (only admins and auditors can be assigned)");
+  // auditors only see their own uploads, so they can't be given a case from somebody else's file
+  if (!(await canSeeJob({ userId: id, userRole: role }, jobId)))
+    throw new CaseError(400, "This auditor cannot see this file, so the case can't be assigned to them");
 }
 
 const who = (req) => ({ id: req.user?.id, email: req.user?.email });
@@ -144,7 +148,7 @@ async function applyChangeOnce(jobId, transactionId, change, req) {
             ? { id: assignee.id.slice(0, 64), email: String(assignee.email || "").slice(0, 200) }
             : undefined;
     if (next === undefined) throw new CaseError(400, "assignee must be 'me', 'none' or {id, email}");
-    if (next && next.id !== actor.id && next.id !== c.assignee?.id) await assertCanWorkCases(next.id);
+    if (next && next.id !== actor.id && next.id !== c.assignee?.id) await assertCanWorkCases(next.id, jobId);
     if ((c.assignee?.id || null) !== (next?.id || null)) {
       c.history.push({
         ...hist(actor),
@@ -333,7 +337,7 @@ async function buildSar(jobId, transactionId, req) {
 }
 
 // ── summary for the Cases page / model-performance feedback ──────────────────
-// jobIds: null = every analysis, else only these (SHARED_HISTORY=false)
+// jobIds: null = every analysis, else only these (an auditor's own)
 async function summary(userId, jobIds = null) {
   const scope = jobIds ? { jobId: { $in: jobIds } } : {};
   const [byStatus, byVerdict, untriaged, mine, closeTimes, byCategory, scoreBands] = await Promise.all([

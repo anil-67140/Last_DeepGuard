@@ -3,9 +3,9 @@
  *
  *   admin    — everything: analyses, reports, exports and the whole Admin panel
  *              (users & roles, model settings, logs, audit trail, backups, queue).
- *   auditor  — works cases: uploads files for analysis, generates the sealed PDF
+ *   auditor  — sees only their OWN uploads and works their cases: uploads files for analysis, generates the sealed PDF
  *              report and exports raw data. No administration.
- *   analyst  — read-only: dashboards, results, network graph, model performance,
+ *   analyst  — read-only, over every admin and auditor upload: dashboards, results, network graph, model performance,
  *              the case queue and account profiles, and can verify a report's integrity. Cannot upload, generate
  *              reports or download raw transaction data.
  *
@@ -20,7 +20,7 @@ const PERMISSIONS = {
   "data:export": ["admin", "auditor"], // CSV/JSON of transactions, network edges, analytics
   "cases:view": ["admin", "auditor", "analyst"], // case queue, case details, account profiles
   "cases:work": ["admin", "auditor"], // take / assign / note / close cases, SAR drafts
-  "jobs:viewAll": ["admin"], // sees every job even when SHARED_HISTORY=false
+  "jobs:viewAll": ["admin", "analyst"], // every upload; everyone else sees only their own (services/jobScope.js)
   "admin:users": ["admin"],
   "admin:models": ["admin"],
   "admin:logs": ["admin"],
@@ -38,8 +38,8 @@ const permissionsFor = (role) =>
 
 const ROLE_LABELS = {
   admin: "Full access: analyses, reports, exports and administration.",
-  auditor: "Can upload files, work cases, generate reports and export data.",
-  analyst: "View-only access to results, graphs, cases and report verification.",
+  auditor: "Can upload files and work on, report and export their own analyses.",
+  analyst: "View-only access to every analysis: results, graphs, cases and report verification.",
 };
 
 /** Express middleware: 403 unless req.userRole holds the permission. Use after authenticate. */

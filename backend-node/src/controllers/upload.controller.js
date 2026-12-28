@@ -30,13 +30,9 @@ const BATCH_SIZE = parseInt(process.env.BATCH_SIZE || "50000", 10);
 // Mongo writes are split into chunks of this many documents so no single insert freezes the event loop for long.
 const INSERT_CHUNK = parseInt(process.env.INSERT_CHUNK || "10000", 10);
 
-// Shared history: every signed-in user can see the analyses done so far (the analysis / graph / report routes
-// already work that way). Set SHARED_HISTORY=false in .env to restrict jobs to the account that uploaded them.
-const SHARED_HISTORY = process.env.SHARED_HISTORY !== "false";
-const { can } = require("../config/permissions");
-// Admins always see every job; others follow SHARED_HISTORY.
-const seesAllJobs = (req) =>
-  SHARED_HISTORY || can(req.userRole, "jobs:viewAll");
+// Who may see which job: admins and analysts all of them, auditors only their own.
+const { jobFilter } = require("../services/jobScope");
+const { withUploaders } = require("../services/uploaders");
 
 // Dedicated axios client for the AI Engine with HTTP keep-alive DISABLED.
 // WHY: between batches this process does heavy synchronous work (building 20k documents + Mongo insertMany), which blocks
@@ -802,6 +798,7 @@ const uploadFile = async (req, res) => {
       await Job.create({
         jobId,
         userId: req.userId,
+        uploadedBy: { email: req.user?.email || "", role: req.userRole },
         fileName: req.file.filename,
         originalName: req.file.originalname,
         fileSize: req.file.size,
@@ -847,13 +844,11 @@ const uploadFile = async (req, res) => {
 const getJobStatus = async (req, res) => {
   try {
     const { jobId } = req.params;
-    // Previously restricted to the uploader, so older jobs (uploaded under another account) 404'd and the
-    // Analysis page fell back to demo data when opened from the Dashboard.
-    const job = await Job.findOne(
-      seesAllJobs(req) ? { jobId } : { jobId, userId: req.userId },
-    ).select("-summary");
+    const job = await Job.findOne({ ...jobFilter(req), jobId })
+      .select("-summary")
+      .lean();
     if (!job) return res.status(404).json({ error: "Job not found" });
-    res.json(job);
+    res.json((await withUploaders([job]))[0]);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -864,11 +859,12 @@ const getJobStatus = async (req, res) => {
  */
 const getUserJobs = async (req, res) => {
   try {
-    const jobs = await Job.find(seesAllJobs(req) ? {} : { userId: req.userId })
+    const jobs = await Job.find(jobFilter(req))
       .sort({ createdAt: -1 })
       .limit(20)
-      .select("-__v -summary");
-    res.json(jobs);
+      .select("-__v -summary")
+      .lean();
+    res.json(await withUploaders(jobs));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

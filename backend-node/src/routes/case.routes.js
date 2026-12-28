@@ -19,7 +19,7 @@ const cases = require("../services/case.service");
  *   GET    /api/cases/:jobId/:transactionId/sar     Suspicious Activity Report draft
  *
  * Viewing needs "cases:view" (every role); changing a case or drafting a SAR needs "cases:work" (admin, auditor);
- * the verdict export needs "data:export". With SHARED_HISTORY=false everything is limited to the user's own analyses.
+ * the verdict export needs "data:export". Auditors are limited to their own analyses.
  */
 const view = requirePermission("cases:view");
 const work = requirePermission("cases:work");
@@ -121,6 +121,12 @@ router.get("/assignees", authenticate, work, async (req, res) => {
       const { data: auth } = await supabase.auth.admin.listUsers({ page: 1, perPage: 1000 });
       const emails = new Map((auth?.users || []).map((u) => [u.id, u.email]));
       people = people.map((p) => ({ ...p, email: p.email || emails.get(p.id) }));
+    }
+    // ?jobId=: only people who can open that file (auditors see just their own uploads)
+    const jobId = str(req.query.jobId);
+    if (jobId) {
+      const can = await Promise.all(people.map((p) => canSeeJob({ userId: p.id, userRole: p.role }, jobId)));
+      people = people.filter((_, i) => can[i]);
     }
     res.json(people.filter((p) => p.email).map((p) => ({ id: p.id, email: p.email, role: p.role })));
   } catch (err) {

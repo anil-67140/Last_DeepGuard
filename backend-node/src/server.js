@@ -30,7 +30,8 @@ const {
   recoverInterruptedJobs,
 } = require("./controllers/upload.controller");
 const { auditTrail } = require("./middleware/audit.middleware");
-const { verifyToken } = require("./middleware/auth.middleware");
+const { verifyToken, getRole } = require("./middleware/auth.middleware");
+const { canSeeJob } = require("./services/jobScope");
 const { createBackupService } = require("./services/backup.service");
 const {
   dropRedundantTransactionIndexes,
@@ -65,7 +66,7 @@ io.use(async (socket, next) => {
     const token = socket.handshake.auth?.token;
     const user = token ? await verifyToken(token) : null;
     if (!user) return next(new Error("Authentication required"));
-    socket.data.userId = user.id;
+    socket.data.user = user;
     next();
   } catch (e) {
     next(new Error("Authentication failed"));
@@ -74,9 +75,16 @@ io.use(async (socket, next) => {
 
 io.on("connection", (socket) => {
   console.log(`🔌 Client connected: ${socket.id}`);
-  socket.on("join_job", (jobId) => {
-    if (typeof jobId === "string" && jobId.length <= 64)
-      socket.join(`job_${jobId}`);
+  socket.on("join_job", async (jobId) => {
+    if (typeof jobId !== "string" || jobId.length > 64) return;
+    try {
+      // live progress follows the same rule as the pages: auditors only get their own files
+      const { user } = socket.data;
+      const who = { userId: user.id, userRole: await getRole(user) };
+      if (await canSeeJob(who, jobId)) socket.join(`job_${jobId}`);
+    } catch (err) {
+      console.warn("join_job failed:", err.message);
+    }
   });
   socket.on("disconnect", () =>
     console.log(`🔌 Client disconnected: ${socket.id}`),

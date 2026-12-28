@@ -1,4 +1,5 @@
 const Transaction = require("../models/Transaction.model");
+const { visibleJobIds, jobScope, canSeeJob } = require("../services/jobScope");
 
 const MAX_EDGES = 800; // keep the browser responsive on hub accounts
 
@@ -32,8 +33,13 @@ const getTransactionGraph = async (req, res) => {
       : "both";
 
     // transactionId is only unique within a job, so scope by jobId when given.
+    // Only analyses this user may see (auditors: their own uploads).
+    if (jobId && !(await canSeeJob(req, jobId)))
+      return res.status(404).json({ error: "Transaction not found" });
     const startTx = await Transaction.findOne(
-      jobId ? { transactionId, jobId } : { transactionId },
+      jobId
+        ? { transactionId, jobId }
+        : { transactionId, ...jobScope(await visibleJobIds(req)) },
     );
     if (!startTx)
       return res.status(404).json({ error: "Transaction not found" });
@@ -126,6 +132,8 @@ const getTransactionGraph = async (req, res) => {
 const getJobNetworks = async (req, res) => {
   try {
     const { jobId } = req.params;
+    if (!(await canSeeJob(req, jobId)))
+      return res.status(404).json({ error: "Analysis not found" });
 
     // Aggregate top suspicious accounts
     const suspiciousAccounts = await Transaction.aggregate([
@@ -177,6 +185,8 @@ const getAccountProfile = async (req, res) => {
     const jobId =
       typeof req.query.jobId === "string" ? req.query.jobId : undefined;
     if (!jobId) return res.status(400).json({ error: "jobId is required" });
+    if (!(await canSeeJob(req, jobId)))
+      return res.status(404).json({ error: "Analysis not found" });
 
     const side = (field, other) =>
       Transaction.aggregate([

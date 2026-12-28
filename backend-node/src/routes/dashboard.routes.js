@@ -1,6 +1,7 @@
 const router = require("express").Router();
 const { authenticate } = require("../middleware/auth.middleware");
-const { can } = require("../config/permissions");
+const { jobFilter, seesAllJobs } = require("../services/jobScope");
+const { withUploaders } = require("../services/uploaders");
 const Job = require("../models/Job.model");
 const { engineGet } = require("../services/engineInfo");
 const overviewCache = require("../services/overviewCache");
@@ -14,9 +15,7 @@ const {
 // summary (risk levels, typologies, score histogram, top alerts — see services/jobSummary.service.js), so this just
 // merges a few hundred bytes per job. It used to scan every transaction ever saved (5-7 s, growing with every file).
 //
-// SHARED_HISTORY (default on): show EVERY analysis done so far, not only the jobs uploaded by the signed-in account.
-// Set SHARED_HISTORY=false in .env to scope the dashboard to the user's own jobs.
-const SHARED_HISTORY = process.env.SHARED_HISTORY !== "false";
+// Admins and analysts see every analysis, auditors only their own (services/jobScope.js).
 const EMPTY_TOTALS = {
   jobCount: 0,
   totalTransactions: 0,
@@ -26,13 +25,12 @@ const EMPTY_TOTALS = {
 
 router.get("/overview", authenticate, async (req, res) => {
   try {
-    const all = SHARED_HISTORY || can(req.userRole, "jobs:viewAll"); // admins always see everything
+    const all = seesAllJobs(req.userRole);
     const cacheKey = all ? "overview:all" : `overview:${req.userId}`;
     const cached = overviewCache.get(cacheKey);
     if (cached) return res.json(cached);
 
-    const jobFilter = all ? {} : { userId: req.userId };
-    const jobs = await Job.find(jobFilter)
+    const jobs = await Job.find(jobFilter(req))
       .sort({ createdAt: -1 })
       .limit(500)
       .lean();
@@ -51,7 +49,7 @@ router.get("/overview", authenticate, async (req, res) => {
     if (summaryPending > 0) backfillMissingSummaries().catch(() => {});
 
     const payload = {
-      recentJobs: jobs.slice(0, 8).map(({ summary, ...rest }) => rest),
+      recentJobs: await withUploaders(jobs.slice(0, 8).map(({ summary, ...rest }) => rest)),
       recentAlerts: merged.recentAlerts,
       riskBreakdown: merged.riskBreakdown,
       categoryBreakdown: merged.categoryBreakdown,
@@ -101,7 +99,7 @@ router.get("/performance", authenticate, async (req, res) => {
           data,
         })),
         Job.aggregate([
-          { $match: { status: "completed" } },
+          { $match: { ...jobFilter(req), status: "completed" } },
           {
             $group: {
               _id: null,
@@ -116,7 +114,7 @@ router.get("/performance", authenticate, async (req, res) => {
             },
           },
         ]),
-        Job.find({ status: "completed" })
+        Job.find({ ...jobFilter(req), status: "completed" })
           .sort({ createdAt: -1 })
           .limit(20)
           .select(

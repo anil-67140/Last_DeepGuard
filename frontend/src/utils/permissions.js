@@ -12,7 +12,7 @@ export const PERMISSIONS = {
   "data:export": ["admin", "auditor"],
   "cases:view": ["admin", "auditor", "analyst"], // case queue, case details, account profiles
   "cases:work": ["admin", "auditor"], // take / assign / note / close cases, SAR drafts
-  "jobs:viewAll": ["admin"],
+  "jobs:viewAll": ["admin", "analyst"], // auditors see only their own uploads
   "admin:users": ["admin"],
   "admin:models": ["admin"],
   "admin:logs": ["admin"],
@@ -21,8 +21,8 @@ export const PERMISSIONS = {
 
 export const ROLE_LABELS = {
   admin: "Full access: analyses, reports, exports and administration.",
-  auditor: "Can upload files, work cases, generate reports and export data.",
-  analyst: "View-only access to results, graphs, cases and report verification.",
+  auditor: "Can upload files and work on, report and export their own analyses.",
+  analyst: "View-only access to every analysis: results, graphs, cases and report verification.",
 };
 
 export const can = (role, permission) =>

@@ -3,6 +3,7 @@ const {
   authenticate,
   requirePermission,
 } = require("../middleware/auth.middleware");
+const { requireJobAccess, canSeeJob } = require("../services/jobScope");
 const { shortReason } = require("../services/flagReasons");
 
 // FR-17: downloading raw data is for auditors/admins; analysts are view-only.
@@ -32,6 +33,9 @@ function riskFilter(query, filter) {
   if (filter === "high") query.riskLevel = "High";
   return query;
 }
+
+// Auditors only reach their own uploads.
+const sameJob = requireJobAccess((req) => str(req.params.jobId));
 
 // Spreadsheet apps execute cells that start with = + - @ (CSV/formula injection).
 const csvCell = (val) => {
@@ -83,7 +87,7 @@ const parseFormat = (req, res) => {
 const safeName = (s) => String(s).replace(/[^A-Za-z0-9_-]/g, "");
 
 // ── Get transactions for a job ────────────────────────────────────────────
-router.get("/job/:jobId", authenticate, async (req, res) => {
+router.get("/job/:jobId", authenticate, sameJob, async (req, res) => {
   try {
     const jobId = str(req.params.jobId);
     const page = int(req.query.page, 1, 1, 1e6);
@@ -122,6 +126,8 @@ router.get("/transaction/:transactionId", authenticate, async (req, res) => {
     const jobId = str(req.query.jobId);
     if (!jobId)
       return res.status(400).json({ error: "jobId query param is required" });
+    if (!(await canSeeJob(req, jobId)))
+      return res.status(404).json({ error: "Transaction not found" });
     const tx = await Transaction.findOne({
       transactionId: str(req.params.transactionId),
       jobId,
@@ -155,7 +161,7 @@ const TX_COLUMNS = [
   "fraudCategory",
   "whyFlagged",
 ];
-router.get("/job/:jobId/export", authenticate, canExport, async (req, res) => {
+router.get("/job/:jobId/export", authenticate, canExport, sameJob, async (req, res) => {
   try {
     const format = parseFormat(req, res);
     if (!format) return;
@@ -193,7 +199,7 @@ const EDGE_COLUMNS = [
   "riskLevel",
   "fraudCategory",
 ];
-router.get("/job/:jobId/export/network", authenticate, canExport, async (req, res) => {
+router.get("/job/:jobId/export/network", authenticate, canExport, sameJob, async (req, res) => {
   try {
     const format = parseFormat(req, res);
     if (!format) return;
@@ -227,7 +233,7 @@ router.get("/job/:jobId/export/network", authenticate, canExport, async (req, re
 
 // ── FR-16: export performance analytics for a job ─────────────────────────
 // GET /api/analysis/job/:jobId/export/analytics?format=csv|json
-router.get("/job/:jobId/export/analytics", authenticate, canExport, async (req, res) => {
+router.get("/job/:jobId/export/analytics", authenticate, canExport, sameJob, async (req, res) => {
   try {
     const format = parseFormat(req, res);
     if (!format) return;

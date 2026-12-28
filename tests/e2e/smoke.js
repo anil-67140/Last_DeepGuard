@@ -121,6 +121,58 @@ async function waitJob(t, id, max = 300000) {
   r = await call(analyst, `/accounts/${encodeURIComponent(a.account)}?jobId=${jobId}`);
   ok("account profile", r.status === 200 && r.body.risk && r.body.timeline.length > 0);
 
+  // ── who sees whose file: admin + analyst see everything, an auditor only their own uploads
+  r = await call(admin, `/upload/jobs/${jobId}`);
+  ok("admin sees the auditor's file and who uploaded it", r.status === 200 && r.body.uploadedBy?.email === "auditor@test.dev" && r.body.uploadedBy?.role === "auditor");
+  r = await call(analyst, `/upload/jobs/${jobId}`);
+  ok("analyst sees the auditor's file", r.status === 200);
+  r = await call(analyst, `/analysis/job/${jobId}/export?format=csv`);
+  ok("analyst cannot export", r.status === 403);
+
+  r = await upload(admin, csv);
+  const own = await waitJob(admin, r.body.jobId);
+  ok("admin upload completes", own?.status === "completed", own?.errorMessage || "");
+  const adminJob = r.body.jobId;
+  const adminTx = (await call(admin, `/analysis/job/${adminJob}?filter=fraud&limit=1`)).body.transactions[0];
+  r = await call(analyst, `/analysis/job/${adminJob}?limit=1`);
+  ok("analyst sees the admin's file", r.status === 200 && r.body.total > 0);
+
+  const hidden = {
+    "job status": `/upload/jobs/${adminJob}`,
+    transactions: `/analysis/job/${adminJob}`,
+    transaction: `/analysis/transaction/${adminTx.transactionId}?jobId=${adminJob}`,
+    export: `/analysis/job/${adminJob}/export?format=csv`,
+    "network export": `/analysis/job/${adminJob}/export/network?format=csv`,
+    "analytics export": `/analysis/job/${adminJob}/export/analytics?format=csv`,
+    graph: `/graph/transaction/${adminTx.transactionId}?jobId=${adminJob}`,
+    networks: `/graph/job/${adminJob}/networks`,
+    "graph account": `/graph/account/${encodeURIComponent(adminTx.account)}?jobId=${adminJob}`,
+    "account profile": `/accounts/${encodeURIComponent(adminTx.account)}?jobId=${adminJob}`,
+    report: `/reports/generate/${adminJob}`,
+    "report verify": `/reports/verify/${adminJob}`,
+    SAR: `/cases/${adminJob}/${adminTx.transactionId}/sar`,
+  };
+  for (const [name, url] of Object.entries(hidden)) {
+    r = await call(auditor, url);
+    ok(`auditor cannot open the admin's file: ${name}`, r.status === 404, `${r.status}`);
+  }
+  const names = async (t, url, pick) => pick((await call(t, url)).body).map((j) => j.jobId);
+  const inList = await names(auditor, "/upload/jobs", (b) => b);
+  ok("auditor's list has only their own files", inList.includes(jobId) && !inList.includes(adminJob));
+  const onDash = await names(auditor, "/dashboard/overview", (b) => [...b.recentJobs, ...b.recentAlerts]);
+  ok("auditor's dashboard has only their own files", onDash.includes(jobId) && !onDash.includes(adminJob));
+  const trend = await names(auditor, "/dashboard/performance", (b) => b.recentJobsTrend);
+  ok("auditor's performance page has only their own files", trend.includes(jobId) && !trend.includes(adminJob));
+  const inCases = await names(auditor, "/cases?queue=untriaged&limit=100", (b) => b.items);
+  ok("auditor's case queue has only their own files", !inCases.includes(adminJob));
+  const adminList = await names(admin, "/upload/jobs", (b) => b);
+  ok("admin's list has both files", adminList.includes(jobId) && adminList.includes(adminJob));
+
+  r = await call(admin, `/cases/assignees?jobId=${adminJob}`);
+  ok("auditor is not offered for the admin's cases", r.status === 200 && !r.body.some((p) => p.role === "auditor"));
+  r = await call(admin, `/cases/${adminJob}/${adminTx.transactionId}`, { method: "PATCH", json: { assignee: { id: "22222222-2222-2222-2222-222222222222", email: "auditor@test.dev" } } });
+  ok("admin's case cannot be assigned to an auditor", r.status === 400);
+
   // ── backup + restore
   r = await call(admin, "/admin/backups/run?wait=true", { method: "POST" });
   ok("backup", (r.status === 200 || r.status === 201) && r.body.counts?.cases >= 1, JSON.stringify(r.body.counts));

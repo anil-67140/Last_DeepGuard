@@ -155,7 +155,7 @@ export const caseAPI = {
   update: (jobId, txId, change) => api.patch(caseUrl(jobId, txId), change),
   bulk: (items, change) => api.post("/cases/bulk", { items, ...change }),
   sar: (jobId, txId) => api.get(`${caseUrl(jobId, txId)}/sar`),
-  assignees: () => api.get("/cases/assignees"),
+  assignees: (jobId) => api.get("/cases/assignees", { params: { jobId } }),
   exportLabels: () => api.get("/cases/labels/export", { responseType: "blob" }),
 };
 

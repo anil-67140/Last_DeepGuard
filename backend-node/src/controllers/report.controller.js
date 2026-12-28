@@ -5,7 +5,7 @@ const crypto = require("crypto");
 const axios = require("axios");
 const Transaction = require("../models/Transaction.model");
 const Job = require("../models/Job.model");
-const { can } = require("../config/permissions");
+const { jobFilter } = require("../services/jobScope");
 const { engineGet } = require("../services/engineInfo");
 const {
   categoryMeaning,
@@ -13,8 +13,6 @@ const {
   loadFlagEvidence,
   summarizeJob,
 } = require("../services/flagReasons");
-
-const SHARED_HISTORY = process.env.SHARED_HISTORY !== "false";
 
 // Everything that comes from an uploaded file (account ids, formats, file name...) is
 // untrusted and ends up inside HTML rendered by headless Chromium: escape it.
@@ -705,13 +703,8 @@ const generateReport = async (req, res) => {
   try {
     const jobId = String(req.params.jobId);
 
-    // Same visibility rule as the rest of the app (SHARED_HISTORY) — reports used to be
-    // limited to the uploader even though everybody could see the job on the dashboard.
-    const job = await Job.findOne(
-      SHARED_HISTORY || can(req.userRole, "jobs:viewAll")
-        ? { jobId }
-        : { jobId, userId: req.userId },
-    );
+    // Same visibility rule as the rest of the app (services/jobScope.js).
+    const job = await Job.findOne({ ...jobFilter(req), jobId });
     if (!job) return res.status(404).json({ error: "Job not found" });
     if (job.status !== "completed") {
       return res
@@ -814,7 +807,7 @@ const generateReport = async (req, res) => {
 const verifyReport = async (req, res) => {
   try {
     const jobId = String(req.params.jobId);
-    const job = await Job.findOne({ jobId }).lean();
+    const job = await Job.findOne({ ...jobFilter(req), jobId }).lean();
     if (!job) return res.status(404).json({ error: "Job not found" });
     if (!job.reportHash) {
       return res

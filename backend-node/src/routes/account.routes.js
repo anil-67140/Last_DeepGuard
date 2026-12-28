@@ -20,7 +20,7 @@ router.get("/:account", authenticate, requirePermission("cases:view"), async (re
     const account = str(req.params.account)?.slice(0, 200);
     if (!account) return res.status(400).json({ error: "account is required" });
     const jobId = str(req.query.jobId) || undefined;
-    const ids = await visibleJobIds(req); // SHARED_HISTORY=false: only the user's own analyses
+    const ids = await visibleJobIds(req); // auditors: only their own analyses
     if (jobId && ids && !ids.includes(jobId)) return res.status(404).json({ error: "No transactions found for this account" });
     const scope = jobId ? { jobId } : ids ? { jobId: { $in: ids } } : {};
     const outM = { ...scope, account };

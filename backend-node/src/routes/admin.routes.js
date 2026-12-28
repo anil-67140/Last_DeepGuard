@@ -13,6 +13,7 @@ const Job = require("../models/Job.model");
 const Transaction = require("../models/Transaction.model");
 const { engineGet } = require("../services/engineInfo");
 const overviewCache = require("../services/overviewCache");
+const { withUploaders } = require("../services/uploaders");
 
 const AI_ENGINE_URL = process.env.AI_ENGINE_URL || "http://127.0.0.1:8000";
 
@@ -25,7 +26,7 @@ router.get("/jobs", authenticate, requireAdmin, async (req, res) => {
       .sort({ createdAt: -1 })
       .limit(100)
       .lean();
-    res.json(jobs);
+    res.json(await withUploaders(jobs));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
