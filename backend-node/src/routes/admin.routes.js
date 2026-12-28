@@ -87,7 +87,7 @@ router.get("/users", authenticate, requirePermission("admin:users"), async (req,
 router.post("/users", authenticate, requirePermission("admin:users"), async (req, res) => {
   try {
     const { email, password, role = "auditor" } = req.body || {};
-    const user = await orgs.addMember(req.orgId, { email, password, role });
+    const user = await orgs.addMember(req.orgId, { email, password, role }, { asOrgAdmin: !req.isSuperadmin });
     res.status(201).json(user);
   } catch (err) {
     sendErr(res, err);
@@ -97,7 +97,7 @@ router.post("/users", authenticate, requirePermission("admin:users"), async (req
 // Change a member's role (admin | auditor | analyst)
 router.patch("/users/:userId/role", authenticate, requirePermission("admin:users"), async (req, res) => {
   try {
-    res.json(await orgs.setMemberRole(req.orgId, req.params.userId, req.body?.role, req.userId));
+    res.json(await orgs.setMemberRole(req.orgId, req.params.userId, req.body?.role, req.userId, { asOrgAdmin: !req.isSuperadmin }));
   } catch (err) {
     sendErr(res, err);
   }
@@ -107,7 +107,7 @@ router.patch("/users/:userId/role", authenticate, requirePermission("admin:users
 router.delete("/users/:userId", authenticate, requirePermission("admin:users"), async (req, res) => {
   try {
     if (req.params.userId === req.userId) return res.status(400).json({ error: "Cannot delete your own account" });
-    const r = await orgs.removeMember(req.orgId, req.params.userId, { deleteAccount: true, actorId: req.userId });
+    const r = await orgs.removeMember(req.orgId, req.params.userId, { deleteAccount: true, actorId: req.userId, asOrgAdmin: !req.isSuperadmin });
     res.json({ message: r.accountDeleted ? "User removed" : "User removed from the organization", ...r });
   } catch (err) {
     sendErr(res, err);

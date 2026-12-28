@@ -236,7 +236,14 @@ async function getOrgOrThrow(orgId) {
  * Add someone to an organization. An existing account that belongs to no organization is attached; otherwise a new
  * account is created (password required). An account can only belong to one organization.
  */
-async function addMember(orgId, { email, password, role = "auditor" }) {
+// An organization's admin may not add, re-role or remove a platform superadmin's account: only a superadmin does that
+// (otherwise an organization admin could quietly change what the platform's own administrator lands on).
+function assertNotSuperadminAccount(m, email, asOrgAdmin) {
+  if (asOrgAdmin && (m?.superadmin || isEnvSuperadmin(email || m?.email)))
+    throw new OrgError(403, "This account is a platform superadmin; only a superadmin can change its organization or role.", "SUPERADMIN_ACCOUNT");
+}
+
+async function addMember(orgId, { email, password, role = "auditor" }, { asOrgAdmin = false } = {}) {
   await getOrgOrThrow(orgId);
   email = normEmail(email);
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new OrgError(400, "A valid email is required");
@@ -248,7 +255,9 @@ async function addMember(orgId, { email, password, role = "auditor" }) {
     const m = await Membership.findOne({ userId: authUser.id }).lean();
     if (m?.orgId && m.orgId !== orgId) throw new OrgError(409, "This email already belongs to another organization", "OTHER_ORG");
     if (m?.orgId === orgId) throw new OrgError(409, "This person is already a member of the organization", "ALREADY_MEMBER");
+    assertNotSuperadminAccount(m, email, asOrgAdmin);
   } else {
+    assertNotSuperadminAccount(null, email, asOrgAdmin);
     if (!password || String(password).length < 6) throw new OrgError(400, "No account with this email yet: set a password of at least 6 characters");
     const { data, error } = await supa().auth.admin.createUser({
       email,
@@ -281,10 +290,11 @@ async function assertKeepsAnAdmin(orgId, userId) {
   if (admins === 0) throw new OrgError(400, "An organization needs at least one admin. Make someone else admin first.", "LAST_ADMIN");
 }
 
-async function setMemberRole(orgId, userId, role, actorId) {
+async function setMemberRole(orgId, userId, role, actorId, { asOrgAdmin = false } = {}) {
   if (!ORG_ROLES.includes(role)) throw new OrgError(400, "role must be admin, auditor or analyst");
   const m = await memberOrThrow(orgId, userId);
   if (m.role === role) return publicUser(m);
+  if (String(userId) !== String(actorId)) assertNotSuperadminAccount(m, m.email, asOrgAdmin);
   if (actorId && String(userId) === String(actorId) && role !== "admin")
     throw new OrgError(400, "You cannot remove your own admin role — ask another admin.");
   if (m.role === "admin") await assertKeepsAnAdmin(orgId, userId);
@@ -299,9 +309,10 @@ async function setMemberRole(orgId, userId, role, actorId) {
  * Take someone out of an organization. deleteAccount=true also deletes the sign-in account (the organization admin's
  * "Remove user"); a platform superadmin's account is never deleted this way, only detached.
  */
-async function removeMember(orgId, userId, { deleteAccount = false, actorId } = {}) {
+async function removeMember(orgId, userId, { deleteAccount = false, actorId, asOrgAdmin = false } = {}) {
   const m = await memberOrThrow(orgId, userId);
   if (actorId && String(userId) === String(actorId)) throw new OrgError(400, "You cannot remove your own account");
+  assertNotSuperadminAccount(m, m.email, asOrgAdmin);
   if (m.role === "admin") await assertKeepsAnAdmin(orgId, userId);
   const keepAccount = !deleteAccount || m.superadmin || isEnvSuperadmin(m.email);
   if (keepAccount) {

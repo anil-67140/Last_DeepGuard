@@ -111,6 +111,8 @@ function finish() {
   const acmeAnalystId = r.body.id;
   r = await call(aAdmin, "/admin/users", { method: "POST", json: { email: "auditor@test.dev", role: "auditor" } });
   ok("org admin cannot pull in another organization's user (409)", r.status === 409);
+  r = await call(aAdmin, "/admin/users", { method: "POST", json: { email: "boss@test.dev", role: "analyst" } });
+  ok("org admin cannot pull the platform superadmin into the organization (403)", r.status === 403 && r.body.code === "SUPERADMIN_ACCOUNT");
   r = await call(aAdmin, "/admin/users", { method: "POST", json: { email: `nopass-${stamp}@test.dev`, role: "auditor" } });
   ok("a brand-new account needs a password (400)", r.status === 400);
   r = await call(aAdmin, "/admin/users");
@@ -202,6 +204,7 @@ function finish() {
   r = await call(aAdmin, "/cases/assignees");
   const assignees = (r.body || []).map((p) => p.email).sort();
   ok("assignees are Acme's admins and auditors only", r.status === 200 && assignees.length === 2 && assignees.every((e) => e.startsWith("acme-")), assignees.join(","));
+  const dSumBefore = (await call(dAdmin, "/cases/summary")).body; // Acme's case work must not change it
   r = await call(aAdmin, `/cases/${acmeJobId}/${acmeTx.transactionId}`, { method: "PATCH", json: { assignee: { id: dAuditorId } } });
   ok("a case cannot be handed to another organization's auditor (400)", r.status === 400);
   r = await call(aAdmin, `/cases/${acmeJobId}/${acmeTx.transactionId}`, { method: "PATCH", json: { assignee: { id: acmeAuditorId }, note: "please check" } });
@@ -212,7 +215,12 @@ function finish() {
   ok("Default case queue has no Acme case", r.status && !JSON.stringify(dCases).includes(acmeJobId));
   const dSum = (await call(dAdmin, "/cases/summary")).body;
   const aSum = (await call(aAdmin, "/cases/summary")).body;
-  ok("case summaries are per organization", aSum.in_review === 1 && aSum.untriaged === acmeJob.flaggedCount - 1 && dSum.untriaged !== aSum.untriaged, `acme untriaged=${aSum.untriaged} in_review=${aSum.in_review}`);
+  // (the two organizations' counts can be equal by chance, so compare Default with itself before/after Acme's work)
+  ok(
+    "case summaries are per organization",
+    aSum.in_review === 1 && aSum.untriaged === acmeJob.flaggedCount - 1 && JSON.stringify(dSum) === JSON.stringify(dSumBefore),
+    `acme untriaged=${aSum.untriaged} in_review=${aSum.in_review}; default before=${JSON.stringify(dSumBefore)} after=${JSON.stringify(dSum)}`,
+  );
 
   // ── audit trail
   r = await call(aAdmin, "/admin/audit?limit=200");

@@ -78,7 +78,7 @@ export default function NoOrganizationPage() {
         <div className="flex flex-wrap gap-2 mt-7">
           <button type="button" onClick={recheck} disabled={checking} className="btn-primary flex items-center gap-2">
             {checking ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-            I've been added — check again
+            {suspended ? "Check again" : "I've been added — check again"}
           </button>
           <button type="button" onClick={signOut} className="btn-secondary flex items-center gap-2">
             <IconSignOut className="w-4 h-4" /> Sign out
