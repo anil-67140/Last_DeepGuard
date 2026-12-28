@@ -65,6 +65,10 @@ jobs:
         working-directory: backend-node
         run: npm ci
 
+      # the organization test listens to live progress the way the web app does
+      - name: Install socket client for the tests
+        run: npm install --no-save --no-package-lock socket.io-client@^4.7.5
+
       - name: Start services
         run: |
           node tests/e2e/fake-supabase.js > fake-supabase.log 2>&1 &

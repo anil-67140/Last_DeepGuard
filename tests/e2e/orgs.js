@@ -75,6 +75,14 @@ function finish() {
   r = await call(dAnalyst, "/auth/me");
   ok("existing analyst keeps their role", r.body.role === "analyst" && r.body.organization?.id === defaultOrg?.id);
 
+  // The Default organization needs at least one analysis of its own for the isolation checks (smoke.js leaves one;
+  // when this test runs alone on an empty database it makes one itself).
+  if (!((await call(dAdmin, "/upload/jobs")).body || []).length) {
+    r = await upload(dAuditor, csv);
+    const seeded = r.body.jobId && (await waitJob(dAuditor, r.body.jobId));
+    ok("Default organization gets an analysis to compare against", seeded?.status === "completed", `status ${seeded?.status}`);
+  }
+
   // ── the superadmin sees no organization's data
   r = await call(boss, "/dashboard/overview");
   ok("superadmin dashboard holds no organization's data", r.status === 200 && r.body.totals.jobCount === 0);
@@ -144,6 +152,7 @@ function finish() {
   ok("Acme job completes", acmeJob?.status === "completed", `flagged=${acmeJob?.flaggedCount}`);
   if (!acmeJob || acmeJob.status !== "completed") return finish();
   const acmeJobId = acmeJob.jobId;
+  let acmeAnalyses = 1; // analyses Acme has run so far (the live-progress check below adds one)
   r = await call(aAuditor, `/analysis/job/${acmeJobId}?filter=fraud&limit=5`);
   const acmeTx = (r.body.transactions || [])[0];
   ok("Acme sees its own flagged transactions", r.status === 200 && !!acmeTx);
@@ -248,6 +257,7 @@ function finish() {
     const other = await listen(dAuditor);
     r = await upload(aAuditor, csv);
     const liveId = r.body.jobId;
+    if (liveId) acmeAnalyses += 1;
     own.s.emit("join_job", liveId);
     other.s.emit("join_job", liveId);
     await waitJob(aAuditor, liveId);
@@ -340,7 +350,7 @@ function finish() {
   r = await call(boss, "/platform/organizations");
   const acme = (r.body || []).find((o) => o.orgId === acmeId);
   const def = (r.body || []).find((o) => o.isDefault);
-  ok("organization list shows members and analyses", !!acme && acme.members.total === 3 && acme.analyses === 2 && acme.members.admin === 1, JSON.stringify(acme?.members));
+  ok("organization list shows members and analyses", !!acme && acme.members.total === 3 && acme.analyses === acmeAnalyses && acme.members.admin === 1, JSON.stringify(acme?.members));
   ok("Default organization is listed with its data", !!def && def.analyses >= 1 && def.members.total >= 3);
 
   // ── superadmins
@@ -349,7 +359,7 @@ function finish() {
   r = await call(aAdmin, "/auth/me");
   ok("that account is superadmin AND still Acme's admin", r.body.superadmin === true && r.body.role === "admin" && r.body.organization?.id === acmeId);
   r = await call(aAdmin, "/dashboard/overview");
-  ok("…and still sees only Acme's data", r.body.totals?.jobCount === 2);
+  ok("…and still sees only Acme's data", r.body.totals?.jobCount === acmeAnalyses, `jobCount=${r.body.totals?.jobCount} expected=${acmeAnalyses}`);
   r = await call(boss, `/platform/superadmins/${encodeURIComponent(acmeAdminEmail)}`, { method: "DELETE" });
   ok("platform access is taken away again", r.status === 200);
   r = await call(boss, `/platform/superadmins/${encodeURIComponent("boss@test.dev")}`, { method: "DELETE" });
