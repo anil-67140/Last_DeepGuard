@@ -59,6 +59,7 @@ async function waitJob(t, id, max = 300000) {
   const admin = await token("admin@test.dev");
   const auditor = await token("auditor@test.dev");
   const analyst = await token("analyst@test.dev");
+  const boss = await token("boss@test.dev"); // platform superadmin (SUPERADMIN_EMAILS): backups hold every organization
 
   let r = await call("bad-token", "/dashboard/overview");
   ok("rejects a bad token", r.status === 401);
@@ -123,11 +124,13 @@ async function waitJob(t, id, max = 300000) {
 
   // ── backup + restore
   r = await call(admin, "/admin/backups/run?wait=true", { method: "POST" });
+  ok("organization admin cannot run backups (403)", r.status === 403);
+  r = await call(boss, "/admin/backups/run?wait=true", { method: "POST" });
   ok("backup", (r.status === 200 || r.status === 201) && r.body.counts?.cases >= 1, JSON.stringify(r.body.counts));
   if (r.body.name) {
-    const rr = await call(admin, `/admin/backups/${r.body.name}/restore?wait=true`, { method: "POST" });
+    const rr = await call(boss, `/admin/backups/${r.body.name}/restore?wait=true`, { method: "POST" });
     ok("restore", rr.status === 200 || rr.status === 201, JSON.stringify(rr.body).slice(0, 120));
-    await call(admin, `/admin/backups/${r.body.name}`, { method: "DELETE" });
+    await call(boss, `/admin/backups/${r.body.name}`, { method: "DELETE" });
   }
   finish();
 })().catch((e) => {

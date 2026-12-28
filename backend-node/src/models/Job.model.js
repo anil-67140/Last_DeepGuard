@@ -4,6 +4,7 @@ const JobSchema = new mongoose.Schema(
   {
     jobId: { type: String, required: true, unique: true, index: true },
     userId: { type: String, required: true, index: true },
+    orgId: { type: String, index: true }, // the organization that owns this analysis — only its members can see it
     fileName: { type: String },
     originalName: { type: String },
     fileSize: { type: Number },
@@ -38,5 +39,7 @@ const JobSchema = new mongoose.Schema(
   },
   { timestamps: true },
 );
+
+JobSchema.index({ orgId: 1, createdAt: -1 });
 
 module.exports = mongoose.model("Job", JobSchema);

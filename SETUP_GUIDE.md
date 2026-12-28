@@ -242,7 +242,22 @@ npm run dev
 - Auditor: `auditor@deepguard.demo` / `deepguard123`
 - Analyst (view-only): `analyst@deepguard.demo` / `deepguard123`
 
-New sign-ups from the login page are **analyst** (view-only) until an admin changes their role.
+New sign-ups from the login page are in **no organization** and see no data until an admin adds their email.
+
+**Organizations and the superadmin.** Each organization (a bank or team) has its own admins, auditors and analysts and
+its data is never visible to another organization. On the first start every existing analysis and account is moved into
+the **Default organization** automatically. To manage organizations, make your account a platform superadmin, either in
+`backend-node/.env`:
+
+```
+SUPERADMIN_EMAILS=you@example.com
+```
+
+or once from the command line (`cd backend-node`, then `node scripts/superadmin.js you@example.com`; `--list` shows them).
+Sign in again and the **Organizations** page appears: create an organization together with its first admin, add or
+move members, suspend or delete organizations, and place accounts that signed up by themselves. The shared AI model
+settings and the database backups are changed by the superadmin only; organization admins see the model settings
+read-only. No Supabase table change is needed: organizations and memberships live in MongoDB, Supabase stays the sign-in.
 
 ---
 

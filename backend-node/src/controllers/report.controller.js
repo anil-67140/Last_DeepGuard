@@ -14,7 +14,7 @@ const {
   summarizeJob,
 } = require("../services/flagReasons");
 
-const SHARED_HISTORY = process.env.SHARED_HISTORY !== "false";
+const { jobFilter } = require("../services/jobScope");
 
 // Everything that comes from an uploaded file (account ids, formats, file name...) is
 // untrusted and ends up inside HTML rendered by headless Chromium: escape it.
@@ -707,11 +707,8 @@ const generateReport = async (req, res) => {
 
     // Same visibility rule as the rest of the app (SHARED_HISTORY) — reports used to be
     // limited to the uploader even though everybody could see the job on the dashboard.
-    const job = await Job.findOne(
-      SHARED_HISTORY || can(req.userRole, "jobs:viewAll")
-        ? { jobId }
-        : { jobId, userId: req.userId },
-    );
+    const f = jobFilter(req); // the caller's organization (and own uploads with SHARED_HISTORY=false)
+    const job = f ? await Job.findOne({ ...f, jobId }) : null;
     if (!job) return res.status(404).json({ error: "Job not found" });
     if (job.status !== "completed") {
       return res

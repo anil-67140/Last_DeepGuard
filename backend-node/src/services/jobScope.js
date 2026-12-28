@@ -2,23 +2,51 @@ const Job = require("../models/Job.model");
 const { can } = require("../config/permissions");
 
 /**
- * Which analyses a user may see — the same rule as the dashboard, uploads and reports:
- * with SHARED_HISTORY (default on) everyone sees every job; with SHARED_HISTORY=false a user sees only the jobs they
- * uploaded, and admins (jobs:viewAll) still see everything.
+ * Which analyses a request may see. ALWAYS limited to the user's own organization: a user in no organization (or a
+ * suspended one) sees nothing, and the platform superadmin sees no organization's data through this route.
  *
- * visibleJobIds(req) → null (no restriction) or the list of jobIds the user may see.
+ * Inside the organization the earlier rule still applies: with SHARED_HISTORY (default on) everyone in the organization
+ * sees all of its analyses; with SHARED_HISTORY=false a user sees only the files they uploaded, and the organization's
+ * admins (jobs:viewAll) still see all of the organization's analyses.
  */
-async function visibleJobIds(req) {
-  if (process.env.SHARED_HISTORY !== "false" || can(req.userRole, "jobs:viewAll")) return null;
-  const jobs = await Job.find({ userId: req.userId }, { jobId: 1 }).lean();
-  return jobs.map((j) => j.jobId);
+function jobFilter(req) {
+  if (!req.orgId) return null; // nothing visible
+  const f = { orgId: req.orgId };
+  if (process.env.SHARED_HISTORY === "false" && !can(req.userRole, "jobs:viewAll")) f.userId = req.userId;
+  return f;
 }
 
-const jobScope = (ids) => (ids ? { jobId: { $in: ids } } : {});
+/** visibleJobIds(req) → the jobIds the request may see (an empty list when none). Never null. */
+async function visibleJobIds(req) {
+  const f = jobFilter(req);
+  if (!f) return [];
+  return Job.distinct("jobId", f);
+}
+
+const jobScope = (ids) => ({ jobId: { $in: ids || [] } });
 
 async function canSeeJob(req, jobId) {
-  const ids = await visibleJobIds(req);
-  return !ids || ids.includes(jobId);
+  const f = jobFilter(req);
+  if (!f || typeof jobId !== "string" || !jobId) return false;
+  return !!(await Job.exists({ ...f, jobId }));
 }
 
-module.exports = { visibleJobIds, jobScope, canSeeJob };
+/**
+ * router.param("jobId", guardJobParam): every route with a :jobId in its path answers 404 for an analysis outside the
+ * caller's organization — the same answer as for one that doesn't exist, so other organizations' job ids can't even be
+ * confirmed. Param handlers run before the route's own middleware, so this signs the request in itself first
+ * (authenticate skips the second call).
+ */
+function guardJobParam(req, res, next, jobId) {
+  const { authenticate } = require("../middleware/auth.middleware"); // lazy: avoids a require cycle
+  authenticate(req, res, async () => {
+    try {
+      if (await canSeeJob(req, String(jobId))) return next();
+      return res.status(404).json({ error: "Job not found" });
+    } catch (err) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+}
+
+module.exports = { visibleJobIds, jobScope, canSeeJob, jobFilter, guardJobParam };

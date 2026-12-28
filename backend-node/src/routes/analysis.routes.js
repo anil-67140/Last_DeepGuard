@@ -1,4 +1,6 @@
 const router = require("express").Router();
+const { guardJobParam, canSeeJob } = require("../services/jobScope");
+router.param("jobId", guardJobParam); // any :jobId outside the caller's organization → 404
 const {
   authenticate,
   requirePermission,
@@ -122,6 +124,8 @@ router.get("/transaction/:transactionId", authenticate, async (req, res) => {
     const jobId = str(req.query.jobId);
     if (!jobId)
       return res.status(400).json({ error: "jobId query param is required" });
+    if (!(await canSeeJob(req, jobId)))
+      return res.status(404).json({ error: "Transaction not found" });
     const tx = await Transaction.findOne({
       transactionId: str(req.params.transactionId),
       jobId,

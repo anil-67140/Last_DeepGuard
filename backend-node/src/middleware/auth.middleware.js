@@ -70,34 +70,23 @@ async function upsertProfile({ id, email, role, full_name }) {
   return data;
 }
 
-/** Read the role from public.profiles (creates a least-privileged row if the user has none yet). */
-async function getRole(user) {
-  const cached = roleCache.get(user.id);
-  if (cached && cached.expires > Date.now()) return cached.role;
-
+/**
+ * The user's organization role (admin | auditor | analyst), or null when they are in no (active) organization.
+ * Organizations and roles live in MongoDB (services/org.service.js); the profiles table only mirrors the role.
+ */
+async function getAccess(user) {
+  const { resolveAccess } = require("../services/org.service"); // lazy: org.service requires this module
   try {
-    const { data, error } = await supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle();
-    if (error) throw error;
-
-    let role = data?.role;
-    if (!role) {
-      const created = await upsertProfile({
-        id: user.id,
-        email: user.email,
-        role: LEAST_PRIVILEGED_ROLE,
-      }); // self-heal: a user with no profile row gets the read-only role
-      role = created.role;
-    }
-    roleCache.set(user.id, { role, expires: Date.now() + ROLE_TTL_MS });
-    return role;
+    return await resolveAccess(user);
   } catch (err) {
-    warnMissingTable(err);
-    return LEAST_PRIVILEGED_ROLE; // fail closed: never fall back to user-editable metadata
+    console.error(`❌ Could not resolve the organization of ${user.email}: ${err.message}`);
+    // fail closed: no organization, no access
+    return { role: null, orgId: null, orgName: null, orgStatus: null, superadmin: false };
   }
+}
+
+async function getRole(user) {
+  return (await getAccess(user)).role;
 }
 
 // ── token verification cache ────────────────────────────────────────────────
@@ -156,6 +145,7 @@ const invalidateToken = (token) => {
  * Verify Supabase JWT token — protect routes
  */
 const authenticate = async (req, res, next) => {
+  if (req.user && req.authenticated) return next(); // already done (e.g. by a :jobId guard on the same request)
   try {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -171,8 +161,14 @@ const authenticate = async (req, res, next) => {
 
     req.user = user;
     req.userId = user.id;
-    const role = await getRole(user); // from the profiles table
-    req.userRole = VALID_ROLES.includes(role) ? role : LEAST_PRIVILEGED_ROLE;
+    const access = await getAccess(user); // organization + role (services/org.service.js)
+    req.userRole = VALID_ROLES.includes(access.role) ? access.role : null; // null = no organization: sees nothing
+    req.orgId = req.userRole ? access.orgId : null;
+    req.orgName = access.orgName;
+    req.orgSlug = access.orgSlug;
+    req.orgStatus = access.orgStatus;
+    req.isSuperadmin = !!access.superadmin;
+    req.authenticated = true;
 
     next();
   } catch (err) {
@@ -183,6 +179,12 @@ const authenticate = async (req, res, next) => {
 // Kept for existing routes; both go through the permission matrix in config/permissions.js.
 const requireAdmin = (req, res, next) =>
   req.userRole === "admin"
+    ? next()
+    : res.status(403).json({ error: "Admin access required" });
+
+/** Admin of the organization, or the platform superadmin. */
+const requireAdminOrSuperadmin = (req, res, next) =>
+  req.userRole === "admin" || req.isSuperadmin
     ? next()
     : res.status(403).json({ error: "Admin access required" });
 
@@ -202,6 +204,8 @@ module.exports = {
   createAuthClient,
   upsertProfile,
   getRole,
+  getAccess,
+  requireAdminOrSuperadmin,
   invalidateRoleCache,
   invalidateToken,
   VALID_ROLES,

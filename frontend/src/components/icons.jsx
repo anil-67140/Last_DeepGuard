@@ -98,6 +98,14 @@ export const IconControls = (p) => (
   </Svg>
 );
 
+/** Organizations: two buildings of different height. */
+export const IconOrgs = (p) => (
+  <Svg {...p}>
+    <path d="M3 17V5.5L9 3v14M9 17V8l6 2.5V17M2 17h16" />
+    <path d="M5.5 7.5h1M5.5 10.5h1M5.5 13.5h1M11.5 12h1M11.5 14.5h1" />
+  </Svg>
+);
+
 export const IconSearch = (p) => (
   <Svg {...p}>
     <circle cx="8.5" cy="8.5" r="5" />

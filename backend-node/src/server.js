@@ -40,6 +40,11 @@ const Job = require("./models/Job.model");
 const Transaction = require("./models/Transaction.model");
 const AuditLog = require("./models/AuditLog.model");
 const Case = require("./models/Case.model");
+const Organization = require("./models/Organization.model");
+const Membership = require("./models/Membership.model");
+const { migrateLegacyData } = require("./services/org.service");
+const { canSeeJob } = require("./services/jobScope");
+const { getAccess } = require("./middleware/auth.middleware");
 
 const { errorHandler } = require("./middleware/error.middleware");
 
@@ -66,6 +71,7 @@ io.use(async (socket, next) => {
     const user = token ? await verifyToken(token) : null;
     if (!user) return next(new Error("Authentication required"));
     socket.data.userId = user.id;
+    socket.data.user = user;
     next();
   } catch (e) {
     next(new Error("Authentication failed"));
@@ -74,9 +80,14 @@ io.use(async (socket, next) => {
 
 io.on("connection", (socket) => {
   console.log(`🔌 Client connected: ${socket.id}`);
-  socket.on("join_job", (jobId) => {
-    if (typeof jobId === "string" && jobId.length <= 64)
-      socket.join(`job_${jobId}`);
+  // live progress only for analyses of the user's own organization
+  socket.on("join_job", async (jobId) => {
+    if (typeof jobId !== "string" || jobId.length > 64) return;
+    try {
+      const a = await getAccess(socket.data.user);
+      const req = { orgId: a.role ? a.orgId : null, userRole: a.role, userId: socket.data.userId };
+      if (await canSeeJob(req, jobId)) socket.join(`job_${jobId}`);
+    } catch (_) {}
   });
   socket.on("disconnect", () =>
     console.log(`🔌 Client disconnected: ${socket.id}`),
@@ -130,6 +141,7 @@ app.use("/api/admin", adminRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/cases", require("./routes/case.routes"));
 app.use("/api/accounts", require("./routes/account.routes"));
+app.use("/api/platform", require("./routes/platform.routes"));
 
 // ── Health Check ──
 app.get("/api/health", (req, res) => {
@@ -145,7 +157,7 @@ app.use(errorHandler);
 
 // ── FR-20: Backup service, shared by admin.routes.js and the daily scheduler ──
 const backupService = createBackupService({
-  models: { jobs: Job, transactions: Transaction, auditLogs: AuditLog, cases: Case },
+  models: { jobs: Job, transactions: Transaction, auditLogs: AuditLog, cases: Case, organizations: Organization, memberships: Membership },
   dir: process.env.BACKUP_DIR || path.join(__dirname, "../backups"),
   retentionDays: parseInt(process.env.BACKUP_RETENTION_DAYS || "30", 10),
 });
@@ -157,6 +169,9 @@ const PORT = process.env.PORT || 4000;
 async function startServer() {
   try {
     await connectMongoDB();
+
+    // Organizations: everything from before organizations existed goes to the "Default organization" (one-time)
+    await migrateLegacyData().catch((e) => console.warn(`⚠️  Organization migration: ${e.message}`));
 
     // FR-18: queue must exist before the upload route can accept files
     await initUploadQueue(io);

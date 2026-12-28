@@ -3,6 +3,9 @@ import { useSelector } from "react-redux";
 /**
  * Mirror of backend-node/src/config/permissions.js — keep the two in sync.
  * This only decides which buttons/pages to SHOW; the backend enforces every rule.
+ *
+ * role is the account's role in its organization (admin | auditor | analyst), or null when it is in no organization.
+ * "superadmin" in a list means the platform superadmin (a flag on the account, on top of any organization role).
  */
 export const PERMISSIONS = {
   "results:view": ["admin", "auditor", "analyst"],
@@ -14,20 +17,28 @@ export const PERMISSIONS = {
   "cases:work": ["admin", "auditor"], // take / assign / note / close cases, SAR drafts
   "jobs:viewAll": ["admin"],
   "admin:users": ["admin"],
-  "admin:models": ["admin"],
   "admin:logs": ["admin"],
-  "admin:backups": ["admin"],
+  "admin:queue": ["admin", "superadmin"],
+  "admin:models": ["admin", "superadmin"],
+  "admin:modelsEdit": ["superadmin"],
+  "admin:backups": ["superadmin"],
+  "platform:orgs": ["superadmin"],
 };
 
 export const ROLE_LABELS = {
-  admin: "Full access: analyses, reports, exports and administration.",
+  admin: "Full access inside your organization: analyses, reports, exports and its administration.",
   auditor: "Can upload files, work cases, generate reports and export data.",
   analyst: "View-only access to results, graphs, cases and report verification.",
+  superadmin: "Manages organizations, their admins, the AI model settings and backups.",
 };
 
-export const can = (role, permission) =>
-  (PERMISSIONS[permission] || []).includes(role);
+/** can(role, permission, superadmin?) */
+export const can = (role, permission, superadmin = false) =>
+  (PERMISSIONS[permission] || []).includes(role) ||
+  (!!superadmin && (PERMISSIONS[permission] || []).includes("superadmin"));
+
+/** can for the signed-in account (redux auth state) */
+export const canAuth = (auth, permission) => can(auth?.role, permission, auth?.superadmin);
 
 /** const canExport = useCan("data:export") */
-export const useCan = (permission) =>
-  useSelector((s) => can(s.auth.role, permission));
+export const useCan = (permission) => useSelector((s) => canAuth(s.auth, permission));

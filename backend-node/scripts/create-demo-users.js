@@ -14,6 +14,8 @@
  * `email_confirm: true` marks the account confirmed immediately (no confirmation
  * email needed — useful for demo/seed accounts).
  *
+ * Each account is also made a member of the default organization (MongoDB), with the role above.
+ *
  * USAGE:
  *   cd backend-node
  *   node scripts/create-demo-users.js
@@ -24,6 +26,9 @@
 
 require("dotenv").config();
 const { createClient } = require("@supabase/supabase-js");
+const mongoose = require("mongoose");
+const Organization = require("../src/models/Organization.model");
+const Membership = require("../src/models/Membership.model");
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
@@ -109,16 +114,47 @@ async function createOrFixUser({ email, password, role }) {
     return;
   }
 
-  console.log(
-    `  ✅ Created ${email} (role: ${role}, id: ${data.user.id}) + saved in profiles table`,
+  // Organization membership (MongoDB): the demo accounts work in the default organization with this role.
+  const org = await demoOrg();
+  await Membership.findOneAndUpdate(
+    { userId: data.user.id },
+    { $set: { email, orgId: org.orgId, role }, $setOnInsert: { userId: data.user.id, superadmin: false } },
+    { upsert: true },
   );
+
+  console.log(
+    `  ✅ Created ${email} (role: ${role} in "${org.name}", id: ${data.user.id}) + saved in profiles table`,
+  );
+}
+
+// The demo accounts go into the default organization (the one holding the data from before organizations existed),
+// created here if the server has never run yet.
+let demoOrgCache = null;
+async function demoOrg() {
+  if (demoOrgCache) return demoOrgCache;
+  let org = await Organization.findOne({ isDefault: true }).lean();
+  if (!org) {
+    org = (
+      await Organization.create({
+        orgId: require("crypto").randomUUID(),
+        name: process.env.DEFAULT_ORG_NAME || "Default organization",
+        slug: "default",
+        isDefault: true,
+        createdBy: { email: "create-demo-users.js" },
+      })
+    ).toObject();
+  }
+  demoOrgCache = org;
+  return org;
 }
 
 (async () => {
   console.log("Creating DeepGuard demo accounts via Supabase Admin API...\n");
+  await mongoose.connect(process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/deepguard");
   for (const user of DEMO_USERS) {
     await createOrFixUser(user);
   }
   console.log("\nDone. Try logging in with:");
   DEMO_USERS.forEach((u) => console.log(`  ${u.email} / ${u.password}`));
+  await mongoose.disconnect();
 })();

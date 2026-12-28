@@ -6,20 +6,18 @@ const { features: FEATURE_LABELS } = require("./featureLabels.json");
 const { STATUSES, VERDICTS } = Case;
 const { can } = require("../config/permissions");
 
-// A case may only be handed to someone whose role can work cases (admin / auditor). The role is read from the
-// profiles table (read-only lookup); if it cannot be read, the assignment is refused (fail closed).
-async function assertCanWorkCases(id) {
-  const { supabase } = require("../middleware/auth.middleware"); // lazy: avoids a require cycle at start-up
-  let role = null;
+// A case may only be handed to someone of the SAME organization whose role can work cases (admin / auditor).
+// If that cannot be confirmed, the assignment is refused (fail closed).
+async function assertCanWorkCases(id, orgId) {
+  const { sameOrgCaseWorker } = require("./org.service"); // lazy: avoids a require cycle at start-up
+  let ok = false;
   try {
-    const { data, error } = await supabase.from("profiles").select("role").eq("id", id).maybeSingle();
-    if (error) throw error;
-    role = data?.role || null;
+    ok = !!orgId && (await sameOrgCaseWorker(orgId, id));
   } catch {
-    role = null;
+    ok = false;
   }
-  if (!can(role, "cases:work"))
-    throw new CaseError(400, "This person cannot work cases (only admins and auditors can be assigned)");
+  if (!ok)
+    throw new CaseError(400, "This person cannot work cases (only admins and auditors of your organization can be assigned)");
 }
 
 const who = (req) => ({ id: req.user?.id, email: req.user?.email });
@@ -144,7 +142,7 @@ async function applyChangeOnce(jobId, transactionId, change, req) {
             ? { id: assignee.id.slice(0, 64), email: String(assignee.email || "").slice(0, 200) }
             : undefined;
     if (next === undefined) throw new CaseError(400, "assignee must be 'me', 'none' or {id, email}");
-    if (next && next.id !== actor.id && next.id !== c.assignee?.id) await assertCanWorkCases(next.id);
+    if (next && next.id !== actor.id && next.id !== c.assignee?.id) await assertCanWorkCases(next.id, req.orgId);
     if ((c.assignee?.id || null) !== (next?.id || null)) {
       c.history.push({
         ...hist(actor),

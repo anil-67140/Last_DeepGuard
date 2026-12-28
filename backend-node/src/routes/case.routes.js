@@ -1,6 +1,7 @@
 const router = require("express").Router();
 const { authenticate, requirePermission, supabase } = require("../middleware/auth.middleware");
-const { visibleJobIds, jobScope, canSeeJob } = require("../services/jobScope");
+const { visibleJobIds, jobScope, canSeeJob, guardJobParam } = require("../services/jobScope");
+router.param("jobId", guardJobParam); // any :jobId outside the caller's organization → 404
 const Case = require("../models/Case.model");
 const Transaction = require("../models/Transaction.model");
 const Job = require("../models/Job.model");
@@ -112,17 +113,9 @@ router.get("/", authenticate, view, async (req, res) => {
 
 router.get("/assignees", authenticate, work, async (req, res) => {
   try {
-    const { data, error } = await supabase.from("profiles").select("id, email, role");
-    if (error) return res.status(500).json({ error: error.message });
-    // only people who can work cases can be given one
-    let people = (data || []).filter((p) => ["admin", "auditor"].includes(p.role));
-    if (people.some((p) => !p.email)) {
-      // older profiles rows may have no email column filled — take it from Supabase Auth
-      const { data: auth } = await supabase.auth.admin.listUsers({ page: 1, perPage: 1000 });
-      const emails = new Map((auth?.users || []).map((u) => [u.id, u.email]));
-      people = people.map((p) => ({ ...p, email: p.email || emails.get(p.id) }));
-    }
-    res.json(people.filter((p) => p.email).map((p) => ({ id: p.id, email: p.email, role: p.role })));
+    // only people of this organization who can work cases can be given one
+    const { caseWorkers } = require("../services/org.service");
+    res.json(await caseWorkers(req.orgId));
   } catch (err) {
     fail(res, err);
   }

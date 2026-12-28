@@ -321,11 +321,18 @@ Mapped against the 20 functional requirements of Activity #3.
 | Upload a file for analysis                                  |  ✅   |   ✅    |   ❌    |
 | Generate / download the PDF forensic report                 |  ✅   |   ✅    |   ❌    |
 | Export raw data (CSV / JSON), incl. money-trail CSV         |  ✅   |   ✅    |   ❌    |
-| See every job even when `SHARED_HISTORY=false`              |  ✅   |   ❌    |   ❌    |
-| Admin panel: users & roles, model settings, logs, audit, backups | ✅ | ❌ | ❌ |
+| See every job of the organization even when `SHARED_HISTORY=false` |  ✅   |   ❌    |   ❌    |
+| Admin panel: the organization's users & roles, logs, audit, queue |  ✅  |   ❌    |   ❌    |
+| View the AI model settings                                  |  ✅   |   ❌    |   ❌    |
 
-New sign-ups start as **analyst** (view-only); an admin promotes them from the Admin panel. A missing or unknown role is
-treated as analyst. Upload, report generation, exports and every admin action are written to the audit log (`GET /api/admin/audit`, admin only — there is no Audit tab in the UI yet).
+**Organizations.** Every role above applies inside one organization, and every analysis, transaction, case, report and
+log belongs to exactly one organization: members of another organization cannot see or open it (the backend returns 404).
+A **platform superadmin** (`SUPERADMIN_EMAILS` or `node scripts/superadmin.js <email>`) manages organizations from the
+Organizations page (`/platform`, `routes/platform.routes.js`, `services/org.service.js`): create one with its first
+admin, add members, suspend, delete, and choose other superadmins. Only a superadmin changes the shared AI model
+settings and runs backups; it sees no organization's fraud data unless it is also a member. Existing data and accounts
+are moved into a *Default organization* on the first start. New sign-ups belong to no organization and see nothing
+until an admin adds them. `tests/e2e/orgs.js` checks the isolation (99 checks). Upload, report generation, exports and every admin action are written to the audit log (`GET /api/admin/audit`, admin only — there is no Audit tab in the UI yet).
 The backend enforces this table on every route; the frontend copy (`frontend/src/utils/permissions.js`) only hides buttons.
 
 ## 🧰 Tech Stack
