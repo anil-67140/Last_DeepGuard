@@ -1,3 +1,4 @@
+import { scoreText } from "../utils/costThreshold";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
@@ -772,7 +773,7 @@ export default function DashboardPage() {
             title="Risk-score distribution"
             sub={
               threshold != null
-                ? `How scores are spread — alerts start at ${(threshold * 100).toFixed(0)}`
+                ? `How scores are spread — alerts start at ${scoreText(threshold * 100)}`
                 : "How risk scores are spread across all your transactions"
             }
             right={<TrendingUp className="w-4 h-4 text-slate-600" />}

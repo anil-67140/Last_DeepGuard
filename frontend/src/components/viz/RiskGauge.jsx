@@ -1,3 +1,4 @@
+import { scoreText } from "../../utils/costThreshold";
 import { getBands, LEVEL_COLORS } from "./riskBands";
 
 const CX = 110,
@@ -69,7 +70,7 @@ export default function RiskGauge({ score = 0, level, threshold }) {
           fontSize="8.5"
           fill="var(--fg-muted)"
         >
-          alert {thr.toFixed(0)}
+          alert {scoreText(thr)}
         </text>
         {/* needle */}
         <line

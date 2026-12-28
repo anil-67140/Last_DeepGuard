@@ -113,6 +113,25 @@ export function Notice({ tone = "info", children, action, className = "" }) {
   );
 }
 
+/** Warning for a file that differs strongly from the training data (job.drift, set by the drift check). */
+export function DriftWarning({ job, className = "" }) {
+  if (job?.drift?.status !== "large") return null;
+  const big = job.drift.checks.filter((c) => c.level === "large");
+  return (
+    <Notice tone="warn" className={className}>
+      <strong className="font-semibold">Results may be less reliable for this file.</strong> It differs strongly from the
+      data the AI model was trained on.
+      <ul className="mt-1 list-disc pl-4">
+        {big.map((c) => (
+          <li key={c.key}>
+            {c.label}: {c.top} is {c.share}% of this file ({c.training_share}% in the training data)
+          </li>
+        ))}
+      </ul>
+    </Notice>
+  );
+}
+
 /** Friendly empty state with an optional call to action. */
 export function EmptyState({
   icon: Icon,

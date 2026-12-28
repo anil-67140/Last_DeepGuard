@@ -26,6 +26,7 @@ const JobSchema = new mongoose.Schema(
     errorMessage: { type: String },
     saveWarning: { type: String }, // set if Transaction.insertMany partially/fully failed after a successful AI analysis — see upload.controller.js
     usedGnn: { type: Boolean, default: false }, // true if the GNN also scored this job
+    drift: { type: mongoose.Schema.Types.Mixed }, // how much the file differs from the training data (services/drift.service.js)
     // Small pre-computed roll-up (risk levels, typologies, score histogram, top alerts) written when the job finishes,
     // so the dashboard never has to scan the Transaction collection. See services/jobSummary.service.js.
     summary: { type: mongoose.Schema.Types.Mixed },

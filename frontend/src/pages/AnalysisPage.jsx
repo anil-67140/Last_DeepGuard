@@ -11,6 +11,7 @@ import {
 } from "../utils/api";
 import {
   Notice,
+  DriftWarning,
   PageHeader,
   LoadError,
   UploadedBy,
@@ -458,6 +459,8 @@ export default function AnalysisPage() {
             {loadError.message}
           </Notice>
         )}
+
+        <DriftWarning job={j} className="mx-4 sm:mx-6 mt-4" />
 
         {/* Job summary */}
         <div

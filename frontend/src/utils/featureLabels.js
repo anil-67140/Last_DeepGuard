@@ -1,3 +1,4 @@
+import { scoreText } from "./costThreshold.js";
 /**
  * Human-readable names + plain-English meaning for every feature the XGBoost model uses.
  * The raw names (S_out_cnt_24h, AE_z3 …) come from ai-engine/features.py; SHAP charts show
@@ -314,7 +315,7 @@ export function buildNarrative({
   const lbl = ([n]) => describeFeature(n).label.toLowerCase();
   const thr =
     threshold != null
-      ? ` (alert threshold ${(threshold * 100).toFixed(0)})`
+      ? ` (alert threshold ${scoreText(threshold * 100)})`
       : "";
   const head = `Scored ${Number(riskScore).toFixed(1)}/100${thr} — ${riskLevel} risk.`;
 

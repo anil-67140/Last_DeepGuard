@@ -6,6 +6,7 @@ const axios = require("axios");
 const Transaction = require("../models/Transaction.model");
 const Job = require("../models/Job.model");
 const { jobFilter } = require("../services/jobScope");
+const { describeDrift } = require("../services/drift.service");
 const { engineGet } = require("../services/engineInfo");
 const {
   categoryMeaning,
@@ -358,9 +359,14 @@ function buildReportHTML(job, categoryCounts, topFrauds, evidenceHash, extras = 
     thr != null
       ? (() => {
           const crit = Math.max(thr * 1.3, thr + 15);
-          return `Low &lt; ${(thr * 0.5).toFixed(1)} · Medium ${(thr * 0.5).toFixed(1)}–${thr.toFixed(1)} · <strong>High ≥ ${thr.toFixed(1)} (alert threshold)</strong> · Critical ≥ ${Math.min(crit, 100).toFixed(1)}`;
+          const f = (x) => x.toFixed(x < 1 ? 2 : 1);
+          return `Low &lt; ${f(thr * 0.5)} · Medium ${f(thr * 0.5)}–${f(thr)} · <strong>High ≥ ${f(thr)} (alert threshold)</strong> · Critical ≥ ${Math.min(crit, 100).toFixed(1)}`;
         })()
       : "Low &lt; ½ × threshold · Medium ½ × threshold – threshold · <strong>High ≥ alert threshold</strong> · Critical ≥ max(1.3 × threshold, threshold + 15)";
+
+  const driftNotes = describeDrift(job.drift);
+  // low thresholds (chosen by cost) keep their decimals instead of becoming "0.4"
+  const score = (x) => x.toFixed(x > 0 && x < 1 ? 2 : 1);
 
   const ratingClass = { HIGH: "critical", MEDIUM: "high", LOW: "low" }[summary.rating] || "medium";
 
@@ -488,8 +494,9 @@ function buildReportHTML(job, categoryCounts, topFrauds, evidenceHash, extras = 
     <div class="rating">
       <span>Overall risk rating:</span>
       <span class="badge badge-${ratingClass}">${esc(summary.rating)}</span>
-      ${thr != null ? `<span class="muted">Alert threshold ${thr.toFixed(1)}/100</span>` : ""}
+      ${thr != null ? `<span class="muted">Alert threshold ${score(thr)}/100</span>` : ""}
     </div>
+    ${driftNotes.length ? `<div class="reco"><strong>Results may be less reliable for this file.</strong> It differs strongly from the data the AI model was trained on. ${driftNotes.map((n) => esc(n) + ".").join(" ")}</div>` : ""}
   </div>
 
   <div class="section">

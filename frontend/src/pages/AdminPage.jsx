@@ -12,6 +12,7 @@ import {
   SkeletonLine,
 } from "../components/ui";
 import toast from "react-hot-toast";
+import CostThreshold from "../components/CostThreshold";
 import {
   Users,
   Database,
@@ -633,13 +634,16 @@ function ModelsTab() {
     0,
   );
 
-  const handleSaveThreshold = async () => {
+  // costs: the two amounts it was chosen with, when it comes from "Threshold by cost"
+  const saveThreshold = async (value, costs) => {
     setSaving(true);
     try {
       const res = await adminAPI.updateModelConfig({
-        ensemble_threshold: parseFloat(threshold),
+        ensemble_threshold: value,
+        ...(costs ? { threshold_costs: costs } : {}),
       });
       setConfig((c) => ({ ...c, ...res.data }));
+      setThreshold(res.data.ensemble_threshold);
       toast.success("Threshold updated");
     } catch (err) {
       toast.error("Failed: " + err.message);
@@ -716,10 +720,19 @@ function ModelsTab() {
           administrator (superadmin) can change them.
         </Notice>
       )}
+      {config && (
+        <CostThreshold
+          key={JSON.stringify(config.threshold_costs)}
+          config={config}
+          canEdit={canEdit}
+          saving={saving}
+          onApply={saveThreshold}
+        />
+      )}
       <fieldset disabled={!canEdit} className="space-y-6 min-w-0 disabled:opacity-90">
       <div className="card-glass">
         <h3 className="text-sm font-semibold text-white mb-1">
-          Fraud Threshold
+          Set the threshold by hand
         </h3>
         <p className="text-xs text-slate-400 mb-4">
           A transaction is flagged as fraud when its risk score is at or above
@@ -732,18 +745,19 @@ function ModelsTab() {
         <div className="flex items-center gap-4 max-w-lg">
           <input
             type="range"
-            min="0.05"
+            min="0.001"
             max="0.9"
-            step="0.01"
+            step="0.001"
+            aria-label="Fraud threshold"
             value={threshold}
             onChange={(e) => setThreshold(e.target.value)}
             className="flex-1"
           />
           <span className="text-sm font-bold text-white w-16 text-right">
-            {Number(threshold).toFixed(2)}
+            {Number(threshold).toFixed(threshold < 0.01 ? 4 : 3)}
           </span>
           <button
-            onClick={handleSaveThreshold}
+            onClick={() => saveThreshold(parseFloat(threshold))}
             disabled={saving}
             className="btn-primary text-xs flex items-center gap-1.5 flex-shrink-0"
           >

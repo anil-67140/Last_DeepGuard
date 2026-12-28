@@ -32,7 +32,7 @@ const CATEGORY_MEANING = {
   "Suspicious Layering":
     "High score (above 70), consistent with moving money in steps.",
   "Unusual Transfer Volume": "Moderately high score (above 50).",
-  "Low-Risk Anomaly": "Slightly unusual, but low risk.",
+  "Low-Risk Anomaly": "Above the alert threshold, but with a low score.",
   Clean: "Nothing unusual found.",
 };
 const TONE_COLOR = {

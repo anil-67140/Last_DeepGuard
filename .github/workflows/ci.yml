@@ -87,6 +87,9 @@ jobs:
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:8000/health && break; sleep 2; done
           (cd backend-node && node src/server.js > ../backend.log 2>&1 &)
 
+      - name: Unit tests
+        run: node --test tests/unit/
+
       - name: Smoke test
         run: node tests/e2e/smoke.js
 

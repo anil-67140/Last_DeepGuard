@@ -33,6 +33,7 @@ import numpy as np
 import pandas as pd
 import joblib
 
+import drift
 import features as FE
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s — %(levelname)s — %(message)s')
@@ -227,6 +228,9 @@ class ModelRegistry:
         except Exception:
             pass
 
+        self.cost_curve = self._load_cost_curve(tdir, ops, meta)
+        self.drift_reference = _read_json(os.path.join(self.results_dir, "drift_reference.json"))
+
         final_key = {"XGBoost (base)": "xgboost", "XGBoost + AE": "xgboost_ae", "XGBoost + IF": "xgboost_if",
                      "XGBoost + AE + IF": "xgboost_ae_if"}.get(meta.get("final_variant"), "xgboost_ae")
         tm = meta.get("test_metrics", {}) or {}
@@ -252,10 +256,32 @@ class ModelRegistry:
             "model_files": {"core": self.core_dir, "gnn": self.gnn_dir if os.path.isdir(self.gnn_dir) else None, "xgboost_file": self.xgb_file},
         }
         self.default_threshold = float(meta.get("threshold", 0.5))
+        self.threshold_costs = None                                 # last costs an admin chose a threshold with
         self.ensemble_threshold = self.default_threshold
         self.ensemble_weights = {"xgboost": 1.0, "autoencoder": 0.0, "isolation_forest": 0.0}
         self.metadata["ensemble_weights"] = self.ensemble_weights
         self.metadata["ensemble_threshold"] = self.ensemble_threshold
+
+    @staticmethod
+    def _load_cost_curve(tdir, ops, meta):
+        """What each threshold did on the test period: [{threshold, recall, precision, alerts, missed}], highest threshold
+        first. Lets the admin pick a threshold by cost. Built from the notebook's threshold sweep + its operating points."""
+        fraud = int(meta.get("test_fraud") or 0)
+        if not fraud:
+            return []
+        try:
+            t = pd.read_csv(os.path.join(tdir, "T06_threshold_sweep_final_model.csv"))
+            t = t[(t["threshold"] >= 1e-4) & (t["precision"] > 0) & (t["recall"] > 0)]
+            pts = [(float(a), float(p), float(r)) for a, p, r in zip(t["threshold"], t["precision"], t["recall"])]
+        except Exception:
+            pts = []
+        pts += [(float(o["Threshold"]), float(o["Precision"]), float(o["Recall"])) for o in ops if o.get("Threshold")]
+        out = {}
+        for thr, p, r in pts:
+            tp = round(r * fraud)
+            if tp > 0:
+                out[thr] = {"threshold": thr, "precision": p, "recall": r, "alerts": round(tp / p), "missed": fraud - tp}
+        return [out[k] for k in sorted(out, reverse=True)]
 
     def _load_runtime_config(self):
         """Admin changes (FR-14) are persisted in saved_models/engine_config.json — the training outputs are never overwritten."""
@@ -265,6 +291,7 @@ class ModelRegistry:
                 self.ensemble_threshold = float(cfg["ensemble_threshold"])
             if cfg.get("ensemble_weights"):
                 self.ensemble_weights = cfg["ensemble_weights"]
+            self.threshold_costs = cfg.get("threshold_costs")
             self.metadata["ensemble_weights"] = self.ensemble_weights
             self.metadata["ensemble_threshold"] = self.ensemble_threshold
             logger.info("ℹ️  Loaded admin overrides from engine_config.json")
@@ -515,8 +542,8 @@ def shap_for_rows(X_final_rows: np.ndarray, top=8):
     return outs
 
 
-def get_fraud_category(risk_score: float, payment_format: str, amount_diff: float) -> str:
-    if risk_score < 0.3:
+def get_fraud_category(risk_score: float, payment_format: str, amount_diff: float, threshold: float = 0.3) -> str:
+    if risk_score < min(0.3, threshold):      # a flagged row is never "Clean", also when the threshold is set very low
         return "Clean"
     elif payment_format == "Bitcoin" and risk_score > 0.7:
         return "Cryptocurrency Laundering"
@@ -659,7 +686,7 @@ def analyze_transactions(transactions: List[Transaction], use_gnn: bool = False,
             "xgboost_score": xg_pct[i],
             "gnn_score": g_pct[i] if g_pct is not None else None,
             "gnn_flagged": g_flag[i] if g_flag is not None else None,
-            "fraud_category": get_fraud_category(combined[i], tx.payment_format or "Wire", tx.amount_paid - tx.amount_received),
+            "fraud_category": get_fraud_category(combined[i], tx.payment_format or "Wire", tx.amount_paid - tx.amount_received, thr),
             "shap_values": sh[0] if sh else None,
             "shap_signed": sh[1] if sh else None,
             "processing_time_ms": per_ms,
@@ -724,8 +751,30 @@ def analyze_batch(request: BatchAnalysisRequest):
             "demo_mode": registry.is_demo_mode(),
         },
         "results": results,
+        "profile": drift_profile(request.transactions),        # summed by the gateway, then sent to /drift/check
         "timestamp": datetime.utcnow().isoformat(),
     })
+
+
+def drift_profile(transactions):
+    try:
+        return drift.profile(_to_frame(transactions))
+    except Exception as e:                                      # the drift check must never fail an analysis
+        logger.warning(f"Drift profile skipped: {e}")
+        return None
+
+
+class DriftRequest(BaseModel):
+    profile: Dict[str, Any]
+
+
+@app.post("/drift/check")
+def drift_check(request: DriftRequest):
+    """Compare a whole file (summed batch profiles) with the training data."""
+    try:
+        return drift.evaluate(request.profile, getattr(registry, "drift_reference", None))
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        raise HTTPException(status_code=400, detail=f"invalid profile: {e}")
 
 
 @app.post("/analyze/single", response_model=Dict[str, Any])
@@ -826,8 +875,14 @@ def analyze_gnn(request: GnnAnalysisRequest):
 # ─────────────────────────────────────────────
 # FR-14: Manage AI Models (admin)
 # ─────────────────────────────────────────────
+class ThresholdCosts(BaseModel):
+    alert: float = Field(gt=0, le=1e9)      # cost of checking one alert
+    missed: float = Field(gt=0, le=1e9)     # loss when one fraud is missed
+
+
 class ModelConfigUpdate(BaseModel):
     ensemble_threshold: Optional[float] = Field(None, ge=0.0, le=1.0)
+    threshold_costs: Optional[ThresholdCosts] = None        # remembered with the threshold, for display only
     ensemble_weights: Optional[Dict[str, float]] = None
 
 
@@ -837,6 +892,10 @@ async def get_model_config():
         "ensemble_threshold": registry.ensemble_threshold,
         "default_threshold": getattr(registry, "default_threshold", registry.ensemble_threshold),
         "ensemble_weights": registry.ensemble_weights,
+        "threshold_costs": getattr(registry, "threshold_costs", None),
+        "cost_curve": getattr(registry, "cost_curve", []),
+        "test_rows": (registry.metadata.get("training") or {}).get("test_rows"),
+        "test_fraud": (registry.metadata.get("training") or {}).get("test_fraud"),
         "ae_threshold": None,
         "gnn_available": registry.is_gnn_available(),
         "operating_points": registry.metadata.get("operating_points", []),
@@ -866,13 +925,17 @@ async def update_model_config(update: ModelConfigUpdate):
     if update.ensemble_threshold is not None:
         registry.ensemble_threshold = update.ensemble_threshold
         registry.metadata["ensemble_threshold"] = update.ensemble_threshold
+        # a threshold set by hand was not chosen by cost
+        registry.threshold_costs = update.threshold_costs.model_dump() if update.threshold_costs else None
     if update.ensemble_weights is not None:
         registry.ensemble_weights = update.ensemble_weights
         registry.metadata["ensemble_weights"] = update.ensemble_weights
     try:
         with open(os.path.join(registry.base_dir, "engine_config.json"), "w") as f:
-            json.dump({"ensemble_threshold": registry.ensemble_threshold, "ensemble_weights": registry.ensemble_weights}, f, indent=2)
+            json.dump({"ensemble_threshold": registry.ensemble_threshold, "ensemble_weights": registry.ensemble_weights,
+                       "threshold_costs": registry.threshold_costs}, f, indent=2)
     except Exception as e:
         logger.warning(f"Config updated in memory but failed to persist: {e}")
     logger.info(f"⚙️  Model config updated: threshold={registry.ensemble_threshold:.4f}, weights={registry.ensemble_weights}")
-    return {"ensemble_threshold": registry.ensemble_threshold, "ensemble_weights": registry.ensemble_weights, "message": "Configuration updated"}
+    return {"ensemble_threshold": registry.ensemble_threshold, "ensemble_weights": registry.ensemble_weights,
+            "threshold_costs": registry.threshold_costs, "message": "Configuration updated"}

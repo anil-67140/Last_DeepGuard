@@ -174,6 +174,21 @@ async function waitJob(t, id, max = 300000) {
   r = await call(admin, `/cases/${adminJob}/${adminTx.transactionId}`, { method: "PATCH", json: { assignee: { id: "22222222-2222-2222-2222-222222222222", email: "auditor@test.dev" } } });
   ok("admin's case cannot be assigned to an auditor", r.status === 409);
 
+  // ── drift check + threshold by cost
+  r = await call(auditor, `/upload/jobs/${jobId}`);
+  ok("job has a drift result", ["ok", "some", "large"].includes(r.body.drift?.status) && r.body.drift.rows === r.body.totalTransactions, r.body.drift?.status);
+  const before = (await call(admin, "/admin/model-config")).body;
+  ok("admin gets the cost curve", before.cost_curve?.length > 50 && before.test_fraud > 0);
+  const byCost = { ensemble_threshold: 0.0037, threshold_costs: { alert: 1, missed: 100 } };
+  r = await call(admin, "/admin/model-config", { method: "PATCH", json: byCost });
+  ok("organization admin cannot apply a threshold (403)", r.status === 403);
+  r = await call(boss, "/admin/model-config", { method: "PATCH", json: byCost });
+  ok("superadmin applies a threshold by cost", r.status === 200 && r.body.threshold_costs?.missed === 100);
+  r = await call(boss, "/admin/model-config", { method: "PATCH", json: { ensemble_threshold: 0.0037, threshold_costs: { alert: 0, missed: 1 } } });
+  ok("a zero cost is refused", r.status === 422);
+  r = await call(boss, "/admin/model-config", { method: "PATCH", json: { ensemble_threshold: before.ensemble_threshold, ...(before.threshold_costs ? { threshold_costs: before.threshold_costs } : {}) } });
+  ok("threshold put back", r.body.ensemble_threshold === before.ensemble_threshold);
+
   // ── backup + restore
   r = await call(admin, "/admin/backups/run?wait=true", { method: "POST" });
   ok("organization admin cannot run backups (403)", r.status === 403);

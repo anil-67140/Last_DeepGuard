@@ -15,7 +15,7 @@ COPY requirements.txt .
 RUN pip install --index-url "${TORCH_INDEX_URL}" "torch>=2.2" \
  && pip install -r requirements.txt
 
-COPY main.py features.py ./
+COPY main.py features.py drift.py ./
 # Training results (metrics, figures). The model files themselves are mounted by docker-compose
 # (./ai-engine/saved_models), so new models need no rebuild.
 COPY saved_models ./saved_models

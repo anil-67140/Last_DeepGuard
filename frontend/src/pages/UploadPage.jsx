@@ -31,6 +31,7 @@ import {
   nf,
   LoadError,
   UploadedBy,
+  DriftWarning,
   SkeletonLine,
 } from "../components/ui";
 import { useCan } from "../utils/permissions";
@@ -596,6 +597,8 @@ export default function UploadPage() {
                     />
                   </div>
                 )}
+
+                {job.status === "completed" && <DriftWarning job={job} className="mt-3" />}
 
                 {job.status === "completed" && getJobTiming(job).parts && (
                   <div className="mt-3">

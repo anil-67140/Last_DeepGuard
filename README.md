@@ -335,6 +335,13 @@ are moved into a *Default organization* on the first start. New sign-ups belong 
 until an admin adds them. `tests/e2e/orgs.js` checks the isolation (99 checks). Upload, report generation, exports and every admin action are written to the audit log (`GET /api/admin/audit`, admin only — there is no Audit tab in the UI yet).
 The backend enforces this table on every route; the frontend copy (`frontend/src/utils/permissions.js`) only hides buttons.
 
+**Threshold by cost.** Admin panel → AI Models: enter what checking one alert costs and what a missed fraud costs. The page
+suggests the threshold with the lowest total cost, using the saved test-period results; a superadmin applies it.
+
+**Drift warning.** Every uploaded file is compared with the training data (amounts, payment methods, currencies, time of
+day; `ai-engine/drift.py`). If it differs strongly, the analysis page, the upload list and the PDF report say that the
+results may be less reliable. After retraining, rebuild the reference with `python scripts/build_drift_reference.py <csv>`.
+
 ## 🧰 Tech Stack
 
 | Layer     | Technology                                                                         |

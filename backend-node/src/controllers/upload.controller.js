@@ -33,6 +33,7 @@ const INSERT_CHUNK = parseInt(process.env.INSERT_CHUNK || "10000", 10);
 // Who may see which job: only the caller's organization; inside it admins and analysts all, auditors only their own.
 const { jobFilter } = require("../services/jobScope");
 const { withUploaders } = require("../services/uploaders");
+const { addProfile, checkDrift } = require("../services/drift.service");
 
 // Dedicated axios client for the AI Engine with HTTP keep-alive DISABLED.
 // WHY: between batches this process does heavy synchronous work (building 20k documents + Mongo insertMany), which blocks
@@ -575,6 +576,7 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
       dbWaitMs = 0;
     let pendingSave = null;
     const summaryAcc = createAccumulator();
+    let profile = null; // what the file looks like, for the drift check
     const tag = String(jobId).slice(0, 8);
 
     for (let i = 0; i < totalBatches; i++) {
@@ -610,6 +612,7 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
         if (r.gnn_score !== null && r.gnn_score !== undefined) usedGnn = true;
       }
       addResults(summaryAcc, results, jobId, batch);
+      profile = addProfile(profile, response.profile);
       processed += results.length;
 
       console.log(
@@ -655,6 +658,8 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
       );
     }
 
+    const drift = await checkDrift(aiClient, profile); // null when it could not be checked
+
     // ── Summary ──
     const avgRisk = riskSum / Math.max(processed, 1);
     const processingTime = Date.now() - startTime;
@@ -691,6 +696,7 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
         averageRiskScore: Math.round(avgRisk * 10) / 10,
         processingTimeMs: processingTime,
         usedGnn,
+        drift,
         summary: finalizeSummary(summaryAcc, jobId), // lets the dashboard skip scanning transactions
         timings,
         completedAt: new Date(),

@@ -15,7 +15,7 @@ const joinNice = (arr) =>
     ? arr[0] || ""
     : `${arr.slice(0, -1).join(", ")} and ${arr[arr.length - 1]}`;
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
-const fmt1 = (v) => Number(v || 0).toFixed(1);
+const fmt1 = (v) => { const n = Number(v || 0); return n.toFixed(n > 0 && n < 1 ? 2 : 1); }; // 0.37 must not read "0.4"
 const money = (n) =>
   (Number(n) || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
 

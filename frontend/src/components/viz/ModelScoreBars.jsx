@@ -1,3 +1,4 @@
+import { scoreText } from "../../utils/costThreshold";
 import { LEVEL_COLORS } from "./riskBands";
 
 const ROWS = [
@@ -64,7 +65,7 @@ export default function ModelScoreBars({ tx, threshold }) {
                 <div
                   className="absolute top-0 bottom-0 w-px bg-white/80"
                   style={{ left: `${thr}%` }}
-                  title={`Alert threshold ${thr.toFixed(0)}`}
+                  title={`Alert threshold ${scoreText(thr)}`}
                 />
               )}
             </div>
