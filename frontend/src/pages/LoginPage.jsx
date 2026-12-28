@@ -147,35 +147,19 @@ export default function LoginPage() {
 
         <div className="flex-1 flex items-center">
           <div className="w-full max-w-[380px] mx-auto lg:mx-0 py-12">
-            {confirmEmail && (
-              <div className="mb-7 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4">
-                <div className="flex items-center gap-2 text-emerald-300 font-semibold text-sm mb-1">
-                  <MailCheck className="w-4 h-4" /> Check your email
-                </div>
-                <p className="text-[13px] text-slate-300 leading-relaxed">
-                  We sent a confirmation link to{" "}
-                  <span className="font-semibold text-white">
-                    {confirmEmail}
-                  </span>
-                  . Click it, then sign in below. (Check your spam folder if you
-                  don't see it.)
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setConfirmEmail(null)}
-                  className="mt-2 text-xs font-medium text-slate-400 hover:text-white"
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
-
+            {confirmEmail ? (
+              <ConfirmEmail
+                email={confirmEmail}
+                onBack={() => setConfirmEmail(null)}
+              />
+            ) : (
+            <>
             <h1 className="font-serif font-semibold text-[34px] leading-tight text-white">
               {isRegister ? "Create an account" : "Sign in"}
             </h1>
             <p className="text-[15px] text-slate-400 mt-2 mb-8">
               {isRegister
-                ? "New accounts are created as Auditors and can upload and analyse transaction files."
+                ? "New accounts are view-only. An admin can then let you upload and analyse files."
                 : "Sign in to review alerts, trace accounts and issue forensic reports."}
             </p>
 
@@ -289,6 +273,8 @@ export default function LoginPage() {
                 </div>
               </div>
             )}
+            </>
+            )}
           </div>
         </div>
 
@@ -336,6 +322,84 @@ export default function LoginPage() {
           </p>
         </div>
       </div>
+    </div>
+  );
+}
+
+const RESEND_WAIT = 60; // seconds; Supabase refuses faster repeats
+
+/** After sign-up: what to do next, with a way to get the email again or fix a typo. */
+function ConfirmEmail({ email, onBack }) {
+  const [wait, setWait] = useState(RESEND_WAIT);
+  const [sending, setSending] = useState(false);
+  useEffect(() => {
+    if (wait <= 0) return;
+    const t = setTimeout(() => setWait((s) => s - 1), 1000);
+    return () => clearTimeout(t);
+  }, [wait]);
+
+  const resend = async () => {
+    setSending(true);
+    try {
+      const { error } = await supabase.auth.resend({
+        type: "signup",
+        email,
+        options: { emailRedirectTo: `${window.location.origin}/login` },
+      });
+      if (error) throw error;
+      toast.success("Confirmation email sent again");
+      setWait(RESEND_WAIT);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div role="status">
+      <span className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 mb-5">
+        <MailCheck className="w-6 h-6" />
+      </span>
+      <h1 className="font-serif font-semibold text-[34px] leading-tight text-white">
+        Check your email
+      </h1>
+      <p className="text-[15px] text-slate-400 mt-2">
+        We sent a confirmation link to
+      </p>
+      <p className="text-[15px] font-semibold text-white break-all">{email}</p>
+
+      <ol className="mt-6 space-y-3 text-sm text-slate-300">
+        {[
+          "Open the email from DeepGuard. If it isn’t in your inbox, look in Spam or Promotions.",
+          "Press “Confirm my email”.",
+          "Come back here and sign in.",
+        ].map((step, i) => (
+          <li key={step} className="flex gap-3">
+            <span className="w-6 h-6 rounded-full border border-slate-600 text-xs font-semibold text-slate-300 flex items-center justify-center flex-shrink-0">
+              {i + 1}
+            </span>
+            <span className="pt-0.5">{step}</span>
+          </li>
+        ))}
+      </ol>
+
+      <button
+        type="button"
+        onClick={onBack}
+        className="btn-primary w-full h-11 !text-[15px] mt-7"
+      >
+        Go to sign in
+      </button>
+      <button
+        type="button"
+        onClick={resend}
+        disabled={sending || wait > 0}
+        className="btn-secondary w-full h-11 mt-3"
+      >
+        {sending && <Loader2 className="w-4 h-4 animate-spin" />}
+        {wait > 0 ? `Resend email in ${wait}s` : "Resend email"}
+      </button>
     </div>
   );
 }
