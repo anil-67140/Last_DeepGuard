@@ -25,13 +25,15 @@ const esc = (v) =>
       ],
   );
 const money = (n) =>
-  (Number(n) || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
+  (Number(n) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 // Small shares keep their significant digits (80 of 1,015,669 is 0.0079%, not "0.0%").
 const pct = (a, b) => {
   if (!(b > 0) || !a) return "0.0";
   const v = (a / b) * 100;
   return v >= 0.1 ? v.toFixed(1) : String(Number(v.toPrecision(2)));
 };
+
+const SHIELD = `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M16 3l11 4v8c0 7-4.700 11.800-11 14C9.700 26.800 5 22 5 15V7z" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="M11 12h10M11 16h10M13 20h6" stroke="#7cc4f5" stroke-width="1.800" stroke-linecap="round"/></svg>`;
 
 // HMAC key: a server-side secret, so a signature can't be forged by someone who can only edit the DB.
 const SIGNING_KEY =
@@ -251,8 +253,8 @@ function buildReportHTML(job, categoryCounts, topFrauds, evidenceHash, extras = 
       ({ _id: cat, count }) => `
       <tr>
         <td><strong>${esc(cat)}</strong></td>
-        <td>${count.toLocaleString()}</td>
-        <td>${pct(count, job.flaggedCount)}%</td>
+        <td class="num">${count.toLocaleString()}</td>
+        <td class="num">${pct(count, job.flaggedCount)}%</td>
         <td class="muted">${esc(categoryMeaning(cat))}</td>
       </tr>`,
     )
@@ -283,9 +285,9 @@ function buildReportHTML(job, categoryCounts, topFrauds, evidenceHash, extras = 
       (c, i) => `
     <div class="case case-${lvlClass(c.riskLevel)}">
       <div class="case-head">
-        <div><span class="case-no">#${i + 1}</span> <span class="mono">${esc(c.transactionId)}</span></div>
+        <div class="case-id">${i + 1}. ${esc(c.transactionId)}</div>
         <div>
-          <span class="badge badge-${lvlClass(c.riskLevel)}">${esc(c.riskLevel)} · ${c.riskScore.toFixed(1)}/100</span>
+          <span class="badge badge-${lvlClass(c.riskLevel)}">${esc(c.riskLevel)} ${c.riskScore.toFixed(1)}/100</span>
           <span class="badge badge-cat">${esc(c.category)}</span>
         </div>
       </div>
@@ -300,11 +302,11 @@ function buildReportHTML(job, categoryCounts, topFrauds, evidenceHash, extras = 
           ? `<ul class="case-list">${c.drivers
               .map(
                 (d) =>
-                  `<li><span class="up">${c.directional ? "▲ raised risk" : "● key factor"}</span> <strong>${esc(d.display)}</strong>${d.desc ? ` — ${esc(d.desc)}` : ""}</li>`,
+                  `<li><span class="up">${c.directional ? "Raised risk" : "Key factor"}</span><span><strong>${esc(d.display)}</strong>${d.desc ? `: ${esc(d.desc)}` : ""}</span></li>`,
               )
               .join("")}${c.mitigators
               .map(
-                (d) => `<li><span class="down">▼ lowered risk</span> <strong>${esc(d.display)}</strong></li>`,
+                (d) => `<li><span class="down">Lowered risk</span><span><strong>${esc(d.display)}</strong></span></li>`,
               )
               .join("")}</ul>`
           : ""
@@ -326,14 +328,14 @@ function buildReportHTML(job, categoryCounts, topFrauds, evidenceHash, extras = 
     .map((tx, i) => {
       const e = explainTransaction(tx, thr);
       return `
-    <tr class="${tx.riskLevel === "Critical" ? "critical" : tx.riskLevel === "High" ? "high" : ""}">
-      <td>${i + 1}</td>
-      <td class="mono">${esc(tx.transactionId)}</td>
-      <td class="mono">${esc(tx.account) || "—"}</td>
-      <td class="mono">${esc(tx.toAccount) || "—"}</td>
-      <td>${money(tx.amountPaid)} ${esc(tx.paymentCurrency)}</td>
+    <tr>
+      <td class="num">${i + 1}</td>
+      <td class="id">${esc(tx.transactionId)}</td>
+      <td class="id">${esc(tx.account) || "—"}</td>
+      <td class="id">${esc(tx.toAccount) || "—"}</td>
+      <td class="num">${money(tx.amountPaid)} <span class="muted">${esc(tx.paymentCurrency)}</span></td>
       <td>${esc(tx.paymentFormat) || "—"}</td>
-      <td><span class="badge badge-${lvlClass(tx.riskLevel)}">${(tx.riskScore || 0).toFixed(1)} · ${esc(tx.riskLevel)}</span></td>
+      <td class="num">${(tx.riskScore || 0).toFixed(1)}<br><span class="badge badge-${lvlClass(tx.riskLevel)}">${esc(tx.riskLevel)}</span></td>
       <td>${esc(tx.fraudCategory)}</td>
       <td>${e.drivers.length ? esc(e.drivers.map((d) => d.display).slice(0, 2).join(", ")) : "—"}</td>
     </tr>`;
@@ -344,11 +346,11 @@ function buildReportHTML(job, categoryCounts, topFrauds, evidenceHash, extras = 
   const netRows = (extras.accounts || [])
     .map(
       (a) => `
-    <tr><td class="mono">${esc(a._id)}</td><td>${a.flaggedCount}</td><td>${a.counterparties}</td><td>${money(a.totalAmount)}</td></tr>`,
+    <tr><td class="id">${esc(a._id) || "—"}</td><td class="num">${a.flaggedCount.toLocaleString()}</td><td class="num">${a.counterparties.toLocaleString()}</td><td class="num">${money(a.totalAmount)}</td></tr>`,
     )
     .join("");
   const recip = (extras.reciprocal || [])
-    .map((r) => `<tr><td class="mono">${esc(r[0])}</td><td class="mono">${esc(r[1])}</td></tr>`)
+    .map((r) => `<tr><td class="id">${esc(r[0])}</td><td class="id">${esc(r[1])}</td></tr>`)
     .join("");
 
   // ── 7. Risk bands, exactly as the engine computes them ──
@@ -368,141 +370,131 @@ function buildReportHTML(job, categoryCounts, topFrauds, evidenceHash, extras = 
 <meta charset="UTF-8">
 <title>DeepGuard Forensic Audit Report</title>
 <style>
+  /* Page margins, the running header and the page numbers are set in renderPdf(). */
   * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { font-family: 'Segoe UI', Arial, sans-serif; color: #1a1a2e; background: #fff; font-size: 12px; }
+  body { font-family: 'Segoe UI', 'Liberation Sans', 'Noto Sans', Arial, sans-serif; color: #1e293b; background: #fff;
+    font-size: 10.5px; line-height: 1.5; counter-reset: section; overflow-wrap: anywhere;
+    -webkit-print-color-adjust: exact; }
+  p, li { orphans: 3; widows: 3; }
 
-  .header { background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 100%); color: white; padding: 32px 40px; }
-  .header-top { display: flex; justify-content: space-between; align-items: flex-start; }
+  .header { background: #0f2747; color: #fff; padding: 20px 24px; border-radius: 6px; margin-bottom: 22px; }
   .logo { display: flex; align-items: center; gap: 12px; }
-  .logo-shield { font-size: 36px; }
-  .logo-text h1 { font-size: 28px; font-weight: 800; letter-spacing: 1px; color: #38bdf8; }
-  .logo-text p { font-size: 12px; color: #94a3b8; margin-top: 2px; }
-  .report-meta { text-align: right; }
-  .report-meta p { font-size: 11px; color: #94a3b8; margin-bottom: 3px; }
-  .report-meta strong { color: white; }
-  .header-divider { border-top: 1px solid #334155; margin: 20px 0; }
-  .header h2 { font-size: 16px; color: #e2e8f0; font-weight: 500; }
+  .logo svg { width: 32px; height: 32px; flex-shrink: 0; }
+  .logo h1 { font-size: 20px; font-weight: 700; letter-spacing: 0.5px; line-height: 1.2; }
+  .logo p { font-size: 10px; color: #b6c4d8; }
+  .confidential { margin-left: auto; border: 1px solid #fca5a5; color: #fecaca; border-radius: 4px; padding: 3px 9px;
+    font-size: 9px; font-weight: 700; letter-spacing: 1px; white-space: nowrap; }
+  .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 24px; margin-top: 16px; padding-top: 14px; border-top: 1px solid #34507a; }
+  .meta div { display: grid; grid-template-columns: 78px minmax(0, 1fr); font-size: 10px; }
+  .meta span { color: #b6c4d8; }
+  .meta strong { font-weight: 600; }
 
-  .watermark { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-45deg);
-    font-size: 80px; font-weight: 900; color: rgba(56, 189, 248, 0.04); z-index: 0; white-space: nowrap; }
-
-  .content { padding: 30px 40px; position: relative; z-index: 1; }
-  .section { margin-bottom: 26px; }
-  .section-title { font-size: 14px; font-weight: 700; color: #0f172a;
-    border-left: 4px solid #38bdf8; padding-left: 10px; margin-bottom: 12px;
-    text-transform: uppercase; letter-spacing: 0.5px; page-break-after: avoid; }
-  .lead { margin-bottom: 10px; color: #334155; line-height: 1.55; }
+  .section { margin-bottom: 22px; }
+  .section-title { counter-increment: section; font-size: 13px; font-weight: 700; color: #0f2747; line-height: 1.3;
+    padding-bottom: 5px; margin-bottom: 10px; border-bottom: 1.5px solid #0f2747; break-after: avoid; }
+  .section-title::before { content: counter(section) ". "; }
+  .lead { margin-bottom: 9px; color: #334155; break-after: avoid; }
+  .note { margin-bottom: 8px; color: #334155; }
   .muted { color: #64748b; }
-  .small { font-size: 10px; line-height: 1.45; }
+  .small { font-size: 9.5px; line-height: 1.45; }
 
-  .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 14px; }
-  .stat-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; text-align: center; }
-  .stat-card.danger { border-color: #fca5a5; background: #fff5f5; }
-  .stat-card.warning { border-color: #fcd34d; background: #fffbeb; }
-  .stat-card.success { border-color: #86efac; background: #f0fdf4; }
-  .stat-card.info { border-color: #93c5fd; background: #eff6ff; }
-  .stat-value { font-size: 28px; font-weight: 800; }
-  .stat-value.red { color: #dc2626; } .stat-value.yellow { color: #d97706; }
-  .stat-value.green { color: #16a34a; } .stat-value.blue { color: #2563eb; }
-  .stat-label { font-size: 10px; color: #64748b; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.5px; }
-  .rating { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; }
+  .stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; break-inside: avoid; }
+  .stat-card { border: 1px solid #dbe2ea; border-top: 3px solid #64748b; border-radius: 5px; padding: 11px 12px; }
+  .stat-card.danger { border-top-color: #dc2626; } .stat-card.warning { border-top-color: #d97706; }
+  .stat-card.success { border-top-color: #16a34a; } .stat-card.info { border-top-color: #2563eb; }
+  .stat-value { font-size: 20px; font-weight: 700; line-height: 1.25; color: #0f172a; font-variant-numeric: tabular-nums; }
+  .stat-label { font-size: 9.5px; color: #64748b; margin-top: 2px; }
+  .rating { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border: 1px solid #dbe2ea; border-radius: 5px; background: #f8fafc; }
 
-  .why-box { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px; padding: 16px 18px; }
   .findings { padding-left: 18px; }
-  .findings li { margin: 0 0 7px; line-height: 1.55; color: #431407; }
-  .reco { margin-top: 12px; padding: 10px 12px; border-radius: 6px; background: #ecfeff; border: 1px solid #a5f3fc; color: #164e63; line-height: 1.5; }
+  .findings li { margin-bottom: 5px; padding-left: 3px; }
+  .reco { margin-top: 10px; padding: 9px 12px; border-left: 3px solid #0e7490; background: #f0f9fb; color: #164e63; break-inside: avoid; }
 
-  .ai-summary { background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; padding: 18px; }
-  .ai-summary p { line-height: 1.7; color: #0c4a6e; font-size: 11.5px; }
-  .ai-badge { display: inline-block; background: #0ea5e9; color: white; padding: 2px 8px;
-    border-radius: 4px; font-size: 9px; margin-bottom: 8px; font-weight: 600; letter-spacing: 1px; }
+  .ai-summary { background: #f8fafc; border: 1px solid #dbe2ea; border-radius: 5px; padding: 12px 14px; }
+  .ai-badge { display: inline-block; background: #0f2747; color: #fff; padding: 2px 8px; border-radius: 3px; font-size: 9px; margin-bottom: 7px; font-weight: 600; }
 
-  .driver { margin: 0 0 9px; page-break-inside: avoid; }
-  .driver-head { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 3px; }
-  .bar { background: #e5e7eb; height: 9px; border-radius: 3px; }
-  .bar div { background: #f97316; height: 9px; border-radius: 3px; }
+  .driver { margin-bottom: 9px; break-inside: avoid; }
+  .driver-head { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 2px; }
+  .driver-head span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .bar { background: #e5e9ef; height: 7px; border-radius: 2px; }
+  .bar div { background: #c2570c; height: 7px; border-radius: 2px; }
 
-  .case { border: 1px solid #e2e8f0; border-left: 4px solid #3b82f6; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; page-break-inside: avoid; }
+  .case { border: 1px solid #dbe2ea; border-left: 3px solid #2563eb; border-radius: 5px; padding: 8px 12px; margin-bottom: 8px; line-height: 1.38; break-inside: avoid; }
   .case-critical { border-left-color: #dc2626; } .case-high { border-left-color: #d97706; }
-  .case-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
-  .case-no { font-weight: 700; color: #64748b; }
-  .case-meta { font-size: 10px; color: #64748b; margin-bottom: 6px; font-family: 'Courier New', monospace; }
-  .case p { line-height: 1.5; margin-top: 4px; font-size: 11px; }
-  .case-list { margin: 4px 0 0 16px; font-size: 10.5px; line-height: 1.5; }
-  .up { color: #dc2626; font-weight: 600; font-size: 9.5px; }
-  .down { color: #16a34a; font-weight: 600; font-size: 9.5px; }
-  .case-facts { color: #7c2d12; }
-  .case-next { color: #0c4a6e; }
+  .case-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .case-head > div:last-child { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; flex-shrink: 0; max-width: 60%; }
+  .case-id { font-weight: 700; font-size: 11px; color: #0f172a; }
+  .case-meta { font-size: 9.5px; color: #64748b; margin: 1px 0 4px; }
+  .case p { margin-top: 3px; }
+  .case-list { margin: 4px 0 0; padding: 0; list-style: none; }
+  .case-list li { display: grid; grid-template-columns: 78px minmax(0, 1fr); margin-bottom: 1px; }
+  .up { color: #b91c1c; font-weight: 600; }
+  .down { color: #15803d; font-weight: 600; }
 
-  table { width: 100%; border-collapse: collapse; font-size: 10px; }
-  th { background: #1e3a5f; color: white; padding: 7px 8px; text-align: left; font-weight: 600; font-size: 9.5px; text-transform: uppercase; }
-  td { padding: 6px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
-  tr { page-break-inside: avoid; }
-  tr:nth-child(even) { background: #f8fafc; }
-  tr.critical td { background: #fff1f2 !important; }
-  tr.high td { background: #fffbeb !important; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 9.5px; line-height: 1.4; }
+  thead { display: table-header-group; } /* repeat the column names on every page */
+  th { background: #0f2747; color: #fff; padding: 6px 7px; text-align: left; font-weight: 600; vertical-align: bottom; }
+  td { padding: 5px 7px; border-bottom: 1px solid #e5e9ef; vertical-align: top; }
+  tr { break-inside: avoid; }
+  tbody tr:nth-child(even) td { background: #f8fafc; }
+  th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.num .muted { display: block; font-size: 9px; }
+  th.id, td.id { overflow-wrap: anywhere; }
 
-  .badge { display: inline-block; padding: 2px 7px; border-radius: 10px; font-weight: 600; font-size: 9.5px; white-space: nowrap; }
-  .badge-critical { background: #fee2e2; color: #dc2626; }
-  .badge-high { background: #fef3c7; color: #d97706; }
-  .badge-medium { background: #dbeafe; color: #2563eb; }
-  .badge-low { background: #dcfce7; color: #16a34a; }
-  .badge-cat { background: #f1f5f9; color: #334155; }
-  .mono { font-family: 'Courier New', monospace; font-size: 9.5px; }
+  .badge { display: inline-block; padding: 1px 7px; border-radius: 3px; font-weight: 600; font-size: 9px; }
+  .badge-critical { background: #fee2e2; color: #b91c1c; }
+  .badge-high { background: #fef3c7; color: #92400e; }
+  .badge-medium { background: #dbeafe; color: #1d4ed8; }
+  .badge-low { background: #dcfce7; color: #166534; }
+  .badge-cat { background: #eef2f6; color: #334155; }
+  .mono { font-family: 'Consolas', 'Liberation Mono', 'Courier New', monospace; font-size: 9.5px; }
 
-  .footer { background: #0f172a; color: #64748b; padding: 18px 40px; margin-top: 30px;
-    display: flex; justify-content: space-between; align-items: center; font-size: 10px; }
-  .footer-logo { color: #38bdf8; font-weight: 700; font-size: 12px; }
-  .disclaimer { background: #fefce8; border: 1px solid #fde68a; border-radius: 6px;
-    padding: 12px 16px; font-size: 10px; color: #92400e; margin-top: 16px; line-height: 1.5; }
+  .closing { break-inside: avoid; }
+  .box { border: 1px solid #dbe2ea; border-radius: 5px; background: #f8fafc; padding: 11px 14px; margin-bottom: 10px; font-size: 9.5px; color: #334155; }
+  .kv { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 3px 10px; margin: 6px 0; }
 </style>
 </head>
 <body>
 
-<div class="watermark">CONFIDENTIAL</div>
-
 <div class="header">
-  <div class="header-top">
-    <div class="logo">
-      <div class="logo-shield">🛡️</div>
-      <div class="logo-text">
-        <h1>DEEPGUARD</h1>
-        <p>AI-Driven Financial Forensics Platform</p>
-      </div>
+  <div class="logo">
+    ${SHIELD}
+    <div>
+      <h1>DeepGuard</h1>
+      <p>Forensic audit report: financial transaction anomaly detection</p>
     </div>
-    <div class="report-meta">
-      <p>Report Type: <strong>Forensic Audit Report</strong></p>
-      <p>Generated: <strong>${date}</strong></p>
-      ${extras.generatedBy ? `<p>Prepared by: <strong>${esc(extras.generatedBy)}</strong></p>` : ""}
-      <p>File: <strong>${esc(job.originalName)}</strong></p>
-      <p>Job ID: <strong>${esc(job.jobId)}</strong></p>
-      <p>Classification: <strong style="color:#f87171">CONFIDENTIAL</strong></p>
-    </div>
+    <span class="confidential">CONFIDENTIAL</span>
   </div>
-  <div class="header-divider"></div>
-  <h2>Financial Transaction Anomaly Detection — Automated Forensic Report</h2>
+  <div class="meta">
+    <div><span>File</span><strong>${esc(job.originalName)}</strong></div>
+    <div><span>Generated</span><strong>${date}</strong></div>
+    <div><span>Job ID</span><strong>${esc(job.jobId)}</strong></div>
+    <div><span>Prepared by</span><strong>${esc(extras.generatedBy) || "—"}</strong></div>
+    <div><span>Processing</span><strong>${job.processingTimeMs ? (job.processingTimeMs / 1000).toFixed(1) + " s" : "—"}</strong></div>
+    <div><span>Models</span><strong>Autoencoder + XGBoost, Isolation Forest signal${job.usedGnn ? ", GNN" : ""}</strong></div>
+  </div>
 </div>
 
 <div class="content">
 
   <div class="section">
-    <div class="section-title">1. Executive Summary</div>
+    <div class="section-title">Executive summary</div>
     <div class="stats-grid">
-      <div class="stat-card info"><div class="stat-value blue">${(job.totalTransactions || 0).toLocaleString()}</div><div class="stat-label">Total Transactions</div></div>
-      <div class="stat-card danger"><div class="stat-value red">${(job.flaggedCount || 0).toLocaleString()}</div><div class="stat-label">Flagged (${pct(job.flaggedCount, job.totalTransactions)}%)</div></div>
-      <div class="stat-card warning"><div class="stat-value yellow">${(job.criticalCount || 0).toLocaleString()}</div><div class="stat-label">Critical Risk</div></div>
-      <div class="stat-card success"><div class="stat-value green">${(job.averageRiskScore || 0).toFixed(1)}/100</div><div class="stat-label">Avg Risk Score (all)</div></div>
+      <div class="stat-card info"><div class="stat-value">${(job.totalTransactions || 0).toLocaleString()}</div><div class="stat-label">Transactions analysed</div></div>
+      <div class="stat-card danger"><div class="stat-value">${(job.flaggedCount || 0).toLocaleString()}</div><div class="stat-label">Flagged (${pct(job.flaggedCount, job.totalTransactions)}%)</div></div>
+      <div class="stat-card warning"><div class="stat-value">${(job.criticalCount || 0).toLocaleString()}</div><div class="stat-label">Critical risk</div></div>
+      <div class="stat-card success"><div class="stat-value">${(job.averageRiskScore || 0).toFixed(1)}/100</div><div class="stat-label">Average risk score (all)</div></div>
     </div>
     <div class="rating">
       <span>Overall risk rating:</span>
-      <span class="badge badge-${ratingClass}" style="font-size:11px;padding:3px 10px;">${esc(summary.rating)}</span>
-      ${thr != null ? `<span class="muted">· Alert threshold ${thr.toFixed(1)}/100</span>` : ""}
+      <span class="badge badge-${ratingClass}">${esc(summary.rating)}</span>
+      ${thr != null ? `<span class="muted">Alert threshold ${thr.toFixed(1)}/100</span>` : ""}
     </div>
   </div>
 
   <div class="section">
-    <div class="section-title">2. Why Were These Transactions Flagged?</div>
-    <div class="why-box">
+    <div class="section-title">Why were these transactions flagged?</div>
+    <div>
       ${findingsHtml}
       ${summary.recommendation ? `<div class="reco"><strong>Recommended action:</strong> ${esc(summary.recommendation)}</div>` : ""}
     </div>
@@ -511,9 +503,9 @@ function buildReportHTML(job, categoryCounts, topFrauds, evidenceHash, extras = 
   ${
     extras.narrative
       ? `<div class="section">
-    <div class="section-title">3. Investigator Narrative</div>
+    <div class="section-title">Investigator narrative</div>
     <div class="ai-summary">
-      <div class="ai-badge">✦ AI GENERATED · ${esc(extras.narrative.source)}</div>
+      <div class="ai-badge">AI-generated · ${esc(extras.narrative.source)}</div>
       <p>${esc(extras.narrative.text).replace(/\n/g, "<br/>")}</p>
       <p class="muted small" style="margin-top:8px;">Written by a language model from the findings in section 2 only. If anything here conflicts with section 2 or the tables, the tables are authoritative.</p>
     </div>
@@ -522,23 +514,23 @@ function buildReportHTML(job, categoryCounts, topFrauds, evidenceHash, extras = 
   }
 
   <div class="section">
-    <div class="section-title">Fraud Typologies Found</div>
+    <div class="section-title">Fraud typologies found</div>
     <table>
-      <thead><tr><th style="width:22%">Typology</th><th style="width:8%">Count</th><th style="width:10%">% of Flagged</th><th>What it means</th></tr></thead>
+      <thead><tr><th style="width:24%">Typology</th><th class="num" style="width:9%">Count</th><th class="num" style="width:13%">% of flagged</th><th>What it means</th></tr></thead>
       <tbody>${categoryRows || '<tr><td colspan="4">No flagged transactions.</td></tr>'}</tbody>
     </table>
   </div>
 
   <div class="section">
-    <div class="section-title">Main Risk Drivers (Explainable AI — SHAP)</div>
-    <p class="lead">How often each factor <strong>pushed the risk score up</strong>, counted over ${explained.toLocaleString()} flagged transaction(s) with a stored explanation.</p>
+    <div class="section-title">Main risk drivers (SHAP)</div>
+    <p class="lead">How often each factor <strong>pushed the risk score up</strong>, counted over ${explained.toLocaleString()} flagged transactions with a stored explanation.</p>
     ${driverBars}
   </div>
 
   ${
     caseHtml
       ? `<div class="section">
-    <div class="section-title">Case Notes — Why Each Top Transaction Was Flagged</div>
+    <div class="section-title">Case notes: why each top transaction was flagged</div>
     <p class="lead">The ${caseNotes.length} highest-risk flagged transactions, each with the factors that drove its score, the red flags visible in the raw data, and a suggested next step.</p>
     ${caseHtml}
   </div>`
@@ -546,24 +538,24 @@ function buildReportHTML(job, categoryCounts, topFrauds, evidenceHash, extras = 
   }
 
   <div class="section">
-    <div class="section-title">Top Flagged Transactions (Top ${Math.min(topFrauds.length, 50)})</div>
+    <div class="section-title">Highest-risk transactions (top ${Math.min(topFrauds.length, 50)})</div>
     <table>
       <thead>
-        <tr><th>#</th><th>Transaction ID</th><th>Sender</th><th>Receiver</th><th>Amount</th><th>Format</th><th>Risk</th><th>Typology</th><th>Main drivers</th></tr>
+        <tr><th class="num" style="width:4.5%">#</th><th style="width:10%">Transaction</th><th style="width:10.5%">Sender</th><th style="width:10.5%">Receiver</th><th class="num" style="width:14.5%">Amount</th><th style="width:11.5%">Format</th><th class="num" style="width:8.5%">Risk</th><th style="width:12%">Typology</th><th>Main drivers</th></tr>
       </thead>
       <tbody>${transactionRows || '<tr><td colspan="9">No flagged transactions.</td></tr>'}</tbody>
     </table>
   </div>
 
   <div class="section">
-    <div class="section-title">Connected Accounts (flagged transactions)</div>
+    <div class="section-title">Connected accounts</div>
     <table>
-      <thead><tr><th>Sender Account</th><th>Flagged Txns</th><th>Distinct Receivers</th><th>Total Amount (mixed currencies)</th></tr></thead>
+      <thead><tr><th style="width:31%">Sender account</th><th class="num" style="width:19%">Flagged transfers</th><th class="num" style="width:19%">Different receivers</th><th class="num">Total amount (mixed currencies)</th></tr></thead>
       <tbody>${netRows || '<tr><td colspan="4">No flagged accounts.</td></tr>'}</tbody>
     </table>
     ${
       recip
-        ? `<p style="margin:8px 0 4px;"><strong>Two-way flows</strong> — account pairs that sent flagged funds to each other (possible round-tripping):</p>
+        ? `<p class="lead" style="margin-top:12px;"><strong>Two-way flows</strong>: account pairs that sent flagged funds to each other (possible round-tripping):</p>
     <table><thead><tr><th>Account A</th><th>Account B</th></tr></thead><tbody>${recip}</tbody></table>`
         : ""
     }
@@ -571,47 +563,41 @@ function buildReportHTML(job, categoryCounts, topFrauds, evidenceHash, extras = 
   </div>
 
   <div class="section">
-    <div class="section-title">How To Read This Report</div>
-    <p class="lead"><strong>Risk score (0–100)</strong> is the fraud probability from the XGBoost decision model, which also uses Autoencoder features. A transaction is <strong>flagged</strong> when its score reaches the alert threshold. Risk levels: ${bands}.</p>
-    <p class="lead"><strong>Risk drivers</strong> come from SHAP, which splits each score into the contribution of every input feature: ▲ factors raised the risk, ▼ factors lowered it. <strong>Red flags in the data</strong> are facts read directly from the transaction and can be checked by hand. <strong>Typology</strong> is a rule-based label from the score and payment details.</p>
+    <div class="section-title">How to read this report</div>
+    <p class="note"><strong>Risk score (0–100)</strong> is the fraud probability from the XGBoost decision model, which also uses Autoencoder features. A transaction is <strong>flagged</strong> when its score reaches the alert threshold. Risk levels: ${bands}.</p>
+    <p class="note"><strong>Risk drivers</strong> come from SHAP, which splits each score into the contribution of every input feature: some factors raise the risk, others lower it. <strong>Red flags in the data</strong> are facts read directly from the transaction and can be checked by hand. <strong>Typology</strong> is a rule-based label from the score and payment details.</p>
   </div>
 
-  <div class="disclaimer">
-    <strong>⚠️ Disclaimer:</strong> This report is generated by DeepGuard AI using machine learning models
-    (Autoencoder + XGBoost, with an Isolation Forest anomaly signal). Results are for investigative purposes only and should be reviewed by
-    qualified financial forensics professionals before legal action. AI-detected anomalies are not definitive evidence
-    of fraud without human verification. DeepGuard — Iqra University FYP 2026.
+  <div class="section closing">
+    <div class="section-title">Evidence integrity and disclaimer</div>
+    <div class="box">
+      This fingerprint covers the job summary and the highest-risk flagged transactions (up to 100), as they were when this report was generated.
+      <div class="kv">
+        <strong>SHA-256 hash</strong><span class="mono">${esc(evidenceHash)}</span>
+        <strong>Server signature</strong><span class="mono">${esc(extras.signature)}</span>
+        <strong>Generated (UTC)</strong><span class="mono">${esc(extras.generatedAtIso)}</span>
+      </div>
+      To check it, open this analysis in DeepGuard and press Verify. A different hash means the evidence has changed since this report was made.
+    </div>
+    <div class="box">
+      <strong>Disclaimer.</strong> This report was produced by machine learning models (Autoencoder and XGBoost, with an Isolation Forest
+      anomaly signal). It is for investigation only: a flagged transaction is not proof of fraud. A qualified financial forensics
+      professional must review the findings before any legal action. DeepGuard, Iqra University final year project, 2026.
+    </div>
   </div>
 
-  <div class="disclaimer" style="background:#f0f9ff;border-color:#bae6fd;color:#0c4a6e;">
-    <strong>🔒 Evidence Integrity Hash (SHA-256):</strong><br/>
-    <span class="mono" style="word-break:break-all;">${evidenceHash}</span><br/>
-    <strong>Server signature (HMAC-SHA256):</strong> <span class="mono" style="word-break:break-all;">${esc(extras.signature)}</span><br/>
-    Generated at (UTC): <span class="mono">${esc(extras.generatedAtIso)}</span><br/>
-    This fingerprint covers the job summary and every flagged transaction listed above, computed at generation time.
-    Verify it via <span class="mono">GET /api/reports/verify/${esc(job.jobId)}?hash=&lt;hash&gt;&amp;signature=&lt;signature&gt;</span> — a mismatch
-    means the evidence differs from what DeepGuard originally recorded for this job.
-  </div>
-
-</div>
-
-<div class="footer">
-  <div>
-    <div class="footer-logo">🛡️ DEEPGUARD</div>
-    <div>AI Financial Forensics Platform | Iqra University CS Batch 2023</div>
-  </div>
-  <div style="text-align:right">
-    <div>Processing Time: ${job.processingTimeMs ? (job.processingTimeMs / 1000).toFixed(2) + "s" : "N/A"}</div>
-    <div>Models: Autoencoder + XGBoost (+ Isolation Forest signal${job.usedGnn ? ", GNN" : ""}) + SHAP XAI</div>
-  </div>
 </div>
 
 </body>
 </html>`;
 }
 
+// Text repeated at the top / bottom of every page. Chromium needs the font size spelled out here.
+const running = (inner) =>
+  `<div style="width:100%;margin:0 14mm;display:flex;justify-content:space-between;gap:12px;font-family:'Segoe UI','Liberation Sans',Arial,sans-serif;font-size:8px;color:#64748b">${inner}</div>`;
+
 /** Render HTML → PDF with a locked-down headless Chromium. Always closes the browser. */
-async function renderPdf(html, reportPath) {
+async function renderPdf(html, reportPath, footerText = "") {
   const browser = await puppeteer.launch({
     headless: "new",
     args: [
@@ -635,7 +621,15 @@ async function renderPdf(html, reportPath) {
       path: reportPath,
       format: "A4",
       printBackground: true,
-      margin: { top: "0", right: "0", bottom: "0", left: "0" },
+      // Real margins on EVERY page (they used to be 0, so text on page 2+ touched the paper's edge).
+      margin: { top: "18mm", right: "14mm", bottom: "16mm", left: "14mm" },
+      displayHeaderFooter: true,
+      headerTemplate: running(
+        `<span>DeepGuard forensic audit report</span><span>Confidential</span>`,
+      ),
+      footerTemplate: running(
+        `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:75%">${esc(footerText)}</span><span>Page <span class="pageNumber"></span> of <span class="totalPages"></span></span>`,
+      ),
     });
   } finally {
     await browser.close().catch(() => {});
@@ -765,7 +759,9 @@ const generateReport = async (req, res) => {
 
     const reportFileName = `deepguard_report_${jobId.replace(/[^A-Za-z0-9_-]/g, "")}_${Date.now()}.pdf`;
     reportPath = path.join(REPORTS_DIR, reportFileName);
-    await exclusive(() => renderPdf(html, reportPath));
+    await exclusive(() =>
+      renderPdf(html, reportPath, `${job.originalName || ""} · ${jobId}`),
+    );
 
     await Job.findOneAndUpdate(
       { jobId },
