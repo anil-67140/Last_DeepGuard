@@ -17,11 +17,19 @@ const { withUploaders } = require("../services/uploaders");
 
 const AI_ENGINE_URL = process.env.AI_ENGINE_URL || "http://127.0.0.1:8000";
 
-// All jobs (admin only)
+const orgs = require("../services/org.service");
+const { requirePermission } = require("../config/permissions");
+const sendErr = (res, err) => res.status(err.status || 500).json({ error: err.message, code: err.code });
+
+// Everything under /api/admin is about the admin's OWN organization (users, jobs, logs, audit trail, queue), except
+// the parts every organization shares — AI model settings and whole-database backups — which the platform
+// superadmin manages (see config/permissions.js).
+
+// The organization's jobs
 router.get("/jobs", authenticate, requireAdmin, async (req, res) => {
   try {
     // -summary: the pre-computed dashboard roll-up is not needed in this list
-    const jobs = await Job.find()
+    const jobs = await Job.find({ orgId: req.orgId })
       .select("-summary")
       .sort({ createdAt: -1 })
       .limit(100)
@@ -32,18 +40,17 @@ router.get("/jobs", authenticate, requireAdmin, async (req, res) => {
   }
 });
 
-// System stats
+// Organization stats
 router.get("/stats", authenticate, requireAdmin, async (req, res) => {
   try {
-    // These used to be Transaction.countDocuments() and countDocuments({ isFraud: true }): two FULL scans of the
-    // transactions collection on every load (4-7 s once a few 300k-row files were saved). The Job collection already
-    // holds the same totals (one small document per file), so sum those instead; cached for 30 s.
-    const cached = overviewCache.get("admin:stats");
+    // Summed from the Job collection (one small document per file) instead of scanning transactions; cached 30 s.
+    const key = `admin:stats:${req.orgId}`;
+    const cached = overviewCache.get(key);
     if (cached) return res.json(cached);
     const [totalJobs, sums] = await Promise.all([
-      Job.countDocuments(),
+      Job.countDocuments({ orgId: req.orgId }),
       Job.aggregate([
-        { $match: { status: "completed" } },
+        { $match: { orgId: req.orgId, status: "completed" } },
         {
           $group: {
             _id: null,
@@ -57,167 +64,59 @@ router.get("/stats", authenticate, requireAdmin, async (req, res) => {
       totalJobs,
       totalTransactions: sums[0]?.tx || 0,
       totalFraud: sums[0]?.fraud || 0,
+      organization: req.orgName,
     };
-    overviewCache.set("admin:stats", payload);
+    overviewCache.set(key, payload);
     res.json(payload);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// ── FR-13: Manage Users (Admin) ──
-// Uses Supabase's admin API (service role key — already configured in
-// middleware/auth.middleware.js) to list/update users. Requires the
-// SUPABASE_SERVICE_KEY in .env to actually be a *service_role* key, not
-// the anon key, or these calls will 401/403 against Supabase.
-
-// List all users
-router.get("/users", authenticate, requireAdmin, async (req, res) => {
+// ── FR-13: Manage Users (the organization's own) ──
+// Accounts sign in through Supabase Auth; organization and role live in MongoDB (services/org.service.js) and the role
+// is mirrored into Supabase's profiles table. Requires SUPABASE_SERVICE_KEY to be a *service_role* key.
+router.get("/users", authenticate, requirePermission("admin:users"), async (req, res) => {
   try {
-    // Roles come from the public.profiles table; sign-in/confirmation info from Supabase Auth.
-    const [authRes, profRes] = await Promise.all([
-      supabase.auth.admin.listUsers({ page: 1, perPage: 1000 }),
-      supabase.from("profiles").select("id, role"),
-    ]);
-    if (authRes.error)
-      return res.status(500).json({ error: authRes.error.message });
-    if (profRes.error) {
-      return res.status(500).json({
-        error: `profiles table not available (${profRes.error.message}). Run supabase/001_profiles.sql in the Supabase SQL Editor.`,
-      });
-    }
-    const roleById = new Map(profRes.data.map((p) => [p.id, p.role]));
-    const users = authRes.data.users.map((u) => ({
-      id: u.id,
-      email: u.email,
-      role: roleById.get(u.id) || "auditor",
-      createdAt: u.created_at,
-      lastSignInAt: u.last_sign_in_at,
-      confirmed: !!u.email_confirmed_at,
-    }));
-    res.json(users);
+    res.json(await orgs.listMembers(req.orgId));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendErr(res, err);
   }
 });
 
-// Create a new user account (uses the Admin API — correctly creates the
-// auth.identities row too, unlike a raw SQL INSERT into auth.users).
-router.post("/users", authenticate, requireAdmin, async (req, res) => {
+// Add a user to the organization: creates the account, or attaches an existing account that is in no organization.
+router.post("/users", authenticate, requirePermission("admin:users"), async (req, res) => {
   try {
-    const { email, password, role = "auditor" } = req.body;
-    if (!email || !password) {
-      return res.status(400).json({ error: "email and password are required" });
-    }
-    if (password.length < 6) {
-      return res
-        .status(400)
-        .json({ error: "password must be at least 6 characters" });
-    }
-    if (!VALID_ROLES.includes(role)) {
-      return res
-        .status(400)
-        .json({ error: "role must be admin, auditor, or analyst" });
-    }
-
-    const { data, error } = await supabase.auth.admin.createUser({
-      email,
-      password,
-      email_confirm: true, // no confirmation email needed for admin-created accounts
-      user_metadata: { role },
-    });
-
-    if (error) return res.status(400).json({ error: error.message });
-
-    // Save the user + chosen role in the profiles table.
-    try {
-      await upsertProfile({ id: data.user.id, email: data.user.email, role });
-    } catch (e) {
-      return res.status(500).json({
-        error: `User was created in Supabase Auth but saving the profile failed: ${e.message}. Run supabase/001_profiles.sql.`,
-      });
-    }
-
-    res.status(201).json({
-      id: data.user.id,
-      email: data.user.email,
-      role,
-      createdAt: data.user.created_at,
-    });
+    const { email, password, role = "auditor" } = req.body || {};
+    const user = await orgs.addMember(req.orgId, { email, password, role }, { asOrgAdmin: !req.isSuperadmin });
+    res.status(201).json(user);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendErr(res, err);
   }
 });
 
-// Update a user's role (admin | auditor | analyst)
-router.patch(
-  "/users/:userId/role",
-  authenticate,
-  requireAdmin,
-  async (req, res) => {
-    try {
-      const { userId } = req.params;
-      const { role } = req.body;
-      if (!VALID_ROLES.includes(role)) {
-        return res
-          .status(400)
-          .json({ error: "role must be admin, auditor, or analyst" });
-      }
-      // Don't let an admin lock themselves (and possibly everyone) out of administration.
-      if (userId === req.userId && role !== "admin") {
-        return res.status(400).json({
-          error: "You cannot remove your own admin role — ask another admin.",
-        });
-      }
-      // Source of truth: the profiles table.
-      const { data: target, error: getErr } =
-        await supabase.auth.admin.getUserById(userId);
-      if (getErr || !target?.user)
-        return res.status(404).json({ error: "User not found" });
-      try {
-        await upsertProfile({ id: userId, email: target.user.email, role });
-      } catch (e) {
-        return res
-          .status(500)
-          .json({ error: `Could not save role: ${e.message}` });
-      }
-      // Keep user_metadata in sync for display only — it is never used for permissions.
-      await supabase.auth.admin
-        .updateUserById(userId, { user_metadata: { role } })
-        .catch(() => {});
-      invalidateRoleCache(userId);
-      res.json({ id: userId, email: target.user.email, role });
-    } catch (err) {
-      res.status(500).json({ error: err.message });
-    }
-  },
-);
+// Change a member's role (admin | auditor | analyst)
+router.patch("/users/:userId/role", authenticate, requirePermission("admin:users"), async (req, res) => {
+  try {
+    res.json(await orgs.setMemberRole(req.orgId, req.params.userId, req.body?.role, req.userId, { asOrgAdmin: !req.isSuperadmin }));
+  } catch (err) {
+    sendErr(res, err);
+  }
+});
 
-// Remove a user account
-router.delete(
-  "/users/:userId",
-  authenticate,
-  requireAdmin,
-  async (req, res) => {
-    try {
-      const { userId } = req.params;
-      if (userId === req.userId) {
-        return res
-          .status(400)
-          .json({ error: "Cannot delete your own account" });
-      }
-      const { error } = await supabase.auth.admin.deleteUser(userId); // profile row is removed by ON DELETE CASCADE
-      if (error) return res.status(500).json({ error: error.message });
-      invalidateRoleCache(userId);
-      res.json({ message: "User removed" });
-    } catch (err) {
-      res.status(500).json({ error: err.message });
-    }
-  },
-);
+// Remove a member's account (only members of the admin's own organization)
+router.delete("/users/:userId", authenticate, requirePermission("admin:users"), async (req, res) => {
+  try {
+    if (req.params.userId === req.userId) return res.status(400).json({ error: "Cannot delete your own account" });
+    const r = await orgs.removeMember(req.orgId, req.params.userId, { deleteAccount: true, actorId: req.userId, asOrgAdmin: !req.isSuperadmin });
+    res.json({ message: r.accountDeleted ? "User removed" : "User removed from the organization", ...r });
+  } catch (err) {
+    sendErr(res, err);
+  }
+});
 
 // ── FR-15: View System Logs (Admin) — full audit trail of jobs/uploads ──
-router.get("/logs", authenticate, requireAdmin, async (req, res) => {
+router.get("/logs", authenticate, requirePermission("admin:logs"), async (req, res) => {
   try {
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const limit = Math.min(
@@ -226,7 +125,7 @@ router.get("/logs", authenticate, requireAdmin, async (req, res) => {
     );
     const status =
       typeof req.query.status === "string" ? req.query.status : undefined;
-    const query = {};
+    const query = { orgId: req.orgId };
     if (status) query.status = status;
 
     const [logs, total] = await Promise.all([
@@ -248,14 +147,14 @@ router.get("/logs", authenticate, requireAdmin, async (req, res) => {
 });
 
 // ── FR-15: security audit trail (logins, uploads, reports, admin actions) — read-only ──
-router.get("/audit", authenticate, requireAdmin, async (req, res) => {
+router.get("/audit", authenticate, requirePermission("admin:logs"), async (req, res) => {
   try {
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const limit = Math.min(
       Math.max(parseInt(req.query.limit, 10) || 50, 1),
       200,
     );
-    const query = {};
+    const query = { orgId: req.orgId };
     if (typeof req.query.action === "string" && req.query.action)
       query.action = req.query.action;
     if (typeof req.query.userId === "string" && req.query.userId)
@@ -277,7 +176,7 @@ router.get("/audit", authenticate, requireAdmin, async (req, res) => {
 // ── FR-14: Manage AI Models (Admin) ──
 // The AI Engine itself has no auth (matching the rest of that service), so
 // requireAdmin here is what actually protects these routes end-to-end.
-router.get("/model-config", authenticate, requireAdmin, async (req, res) => {
+router.get("/model-config", authenticate, requirePermission("admin:models"), async (req, res) => {
   try {
     const { data } = await axios.get(`${AI_ENGINE_URL}/models/config`, {
       timeout: 10000,
@@ -288,7 +187,7 @@ router.get("/model-config", authenticate, requireAdmin, async (req, res) => {
   }
 });
 
-router.patch("/model-config", authenticate, requireAdmin, async (req, res) => {
+router.patch("/model-config", authenticate, requirePermission("admin:modelsEdit"), async (req, res) => {
   try {
     const { data } = await axios.patch(
       `${AI_ENGINE_URL}/models/config`,
@@ -305,17 +204,18 @@ router.patch("/model-config", authenticate, requireAdmin, async (req, res) => {
 });
 
 // ── FR-18: Queue status (Admin) ──
-router.get("/queue/status", authenticate, requireAdmin, async (req, res) => {
+router.get("/queue/status", authenticate, requirePermission("admin:queue"), async (req, res) => {
   try {
     const { getQueueStatus } = require("../controllers/upload.controller");
-    res.json(await getQueueStatus());
+    // the superadmin without an organization sees the whole queue; everyone else their organization's jobs
+    res.json(await getQueueStatus(req.orgId && !(req.isSuperadmin && req.query.all === "true") ? req.orgId : null));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
 // ── FR-20: Data Backup & Recovery (Admin) ──
-router.get("/backups", authenticate, requireAdmin, (req, res) => {
+router.get("/backups", authenticate, requirePermission("admin:backups"), (req, res) => {
   try {
     res.json(req.app.get("backupService").listBackups());
   } catch (err) {
@@ -324,7 +224,7 @@ router.get("/backups", authenticate, requireAdmin, (req, res) => {
 });
 
 // Live progress of the current / last backup or restore (the UI polls this while one runs).
-router.get("/backups/status", authenticate, requireAdmin, (req, res) => {
+router.get("/backups/status", authenticate, requirePermission("admin:backups"), (req, res) => {
   res.json(req.app.get("backupService").getState());
 });
 
@@ -353,14 +253,14 @@ function startInBackground(req, res, fn, label) {
   });
 }
 
-router.post("/backups/run", authenticate, requireAdmin, (req, res) =>
+router.post("/backups/run", authenticate, requirePermission("admin:backups"), (req, res) =>
   startInBackground(req, res, (svc) => svc.runBackup(), "Backup"),
 );
 
 router.get(
   "/backups/:name/download",
   authenticate,
-  requireAdmin,
+  requirePermission("admin:backups"),
   (req, res) => {
     try {
       const svc = req.app.get("backupService");
@@ -381,12 +281,12 @@ router.get(
 router.post(
   "/backups/:name/restore",
   authenticate,
-  requireAdmin,
+  requirePermission("admin:backups"),
   (req, res) =>
     startInBackground(req, res, (svc) => svc.restoreBackup(req.params.name), "Restore"),
 );
 
-router.delete("/backups/:name", authenticate, requireAdmin, (req, res) => {
+router.delete("/backups/:name", authenticate, requirePermission("admin:backups"), (req, res) => {
   try {
     req.app.get("backupService").deleteBackup(req.params.name);
     res.json({ message: "Backup deleted" });
@@ -396,7 +296,7 @@ router.delete("/backups/:name", authenticate, requireAdmin, (req, res) => {
 });
 
 // ── GNN status (Admin) — proxies the AI Engine's own diagnostic endpoint ──
-router.get("/gnn/status", authenticate, requireAdmin, async (req, res) => {
+router.get("/gnn/status", authenticate, requirePermission("admin:models"), async (req, res) => {
   try {
     // cached + stale-on-error: stays answerable while the engine is busy scoring a file
     const data = await engineGet("/models/gnn/status", { timeoutMs: 10000 });

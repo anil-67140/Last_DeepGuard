@@ -11,6 +11,7 @@ const auditLogSchema = new mongoose.Schema(
   {
     at: { type: Date, default: Date.now, index: { expireAfterSeconds: RETENTION_DAYS * 86400 } },
     userId: { type: String, index: true },
+    orgId: { type: String, index: true }, // organization the action happened in (null for platform actions)
     email: String,
     role: String,
     action: { type: String, index: true },

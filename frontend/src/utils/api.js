@@ -72,20 +72,25 @@ export function saveBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-// Fetch the user's real role (stored in the Supabase `profiles` table, read by the backend).
+// Fetch what the signed-in account may do: its organization, its role there (null = in no organization yet) and
+// whether it is a platform superadmin. Decided by the backend.
 // Takes the access token explicitly and uses plain axios on purpose: it is called from inside
 // supabase.auth.onAuthStateChange, where calling supabase.auth.getSession() (what the `api`
 // interceptor does) can deadlock. Returns null if the backend can't be reached.
-export async function fetchRole(accessToken) {
+export async function fetchAccess(accessToken) {
   try {
     const { data } = await axios.get(
       `${import.meta.env.VITE_API_URL || "http://localhost:4000/api"}/auth/me`,
       { headers: { Authorization: `Bearer ${accessToken}` }, timeout: 10000 },
     );
-    return data.role || null;
+    return { role: data.role || null, superadmin: !!data.superadmin, organization: data.organization || null };
   } catch {
     return null;
   }
+}
+
+export async function fetchRole(accessToken) {
+  return (await fetchAccess(accessToken))?.role || null;
 }
 
 // ── API Methods ──
@@ -196,6 +201,23 @@ export const adminAPI = {
     }),
   // GNN
   getGnnStatus: () => api.get("/admin/gnn/status"),
+};
+
+// Platform console (superadmin): organizations and their members
+export const platformAPI = {
+  organizations: () => api.get("/platform/organizations"),
+  createOrganization: (payload) => api.post("/platform/organizations", payload),
+  updateOrganization: (orgId, payload) => api.patch(`/platform/organizations/${orgId}`, payload),
+  deleteOrganization: (orgId) => api.delete(`/platform/organizations/${orgId}`),
+  members: (orgId) => api.get(`/platform/organizations/${orgId}/members`),
+  addMember: (orgId, payload) => api.post(`/platform/organizations/${orgId}/members`, payload),
+  setMemberRole: (orgId, userId, role) => api.patch(`/platform/organizations/${orgId}/members/${userId}`, { role }),
+  removeMember: (orgId, userId) => api.delete(`/platform/organizations/${orgId}/members/${userId}`),
+  unassigned: () => api.get("/platform/unassigned"),
+  superadmins: () => api.get("/platform/superadmins"),
+  addSuperadmin: (email) => api.post("/platform/superadmins", { email }),
+  removeSuperadmin: (email) => api.delete(`/platform/superadmins/${encodeURIComponent(email)}`),
+  audit: () => api.get("/platform/audit"),
 };
 
 export default api;

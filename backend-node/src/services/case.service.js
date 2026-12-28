@@ -7,23 +7,21 @@ const { STATUSES, VERDICTS } = Case;
 const { can } = require("../config/permissions");
 const { canSeeJob } = require("./jobScope");
 
-// A case may only be handed to someone whose role can work cases (admin / auditor). The role is read from the
-// profiles table (read-only lookup); if it cannot be read, the assignment is refused (fail closed).
-async function assertCanWorkCases(id, jobId) {
-  const { supabase } = require("../middleware/auth.middleware"); // lazy: avoids a require cycle at start-up
+// A case may only be handed to someone of the SAME organization whose role can work cases (admin / auditor) and who can
+// open the file. If that cannot be confirmed, the assignment is refused (fail closed).
+async function assertCanWorkCases(id, orgId, jobId) {
+  const { caseWorkerRole } = require("./org.service"); // lazy: avoids a require cycle at start-up
   let role = null;
   try {
-    const { data, error } = await supabase.from("profiles").select("role").eq("id", id).maybeSingle();
-    if (error) throw error;
-    role = data?.role || null;
+    role = orgId ? await caseWorkerRole(orgId, id) : null;
   } catch {
     role = null;
   }
-  if (!can(role, "cases:work"))
-    throw new CaseError(400, "This person cannot work cases (only admins and auditors can be assigned)");
+  if (!role)
+    throw new CaseError(400, "This person cannot work cases (only admins and auditors of your organization can be assigned)");
   // auditors only see their own uploads, so they can't be given a case from somebody else's file
-  if (!(await canSeeJob({ userId: id, userRole: role }, jobId)))
-    throw new CaseError(400, "This auditor cannot see this file, so the case can't be assigned to them");
+  if (!(await canSeeJob({ orgId, userId: id, userRole: role }, jobId)))
+    throw new CaseError(409, "This auditor cannot see this file, so the case can't be assigned to them");
 }
 
 const who = (req) => ({ id: req.user?.id, email: req.user?.email });
@@ -148,7 +146,7 @@ async function applyChangeOnce(jobId, transactionId, change, req) {
             ? { id: assignee.id.slice(0, 64), email: String(assignee.email || "").slice(0, 200) }
             : undefined;
     if (next === undefined) throw new CaseError(400, "assignee must be 'me', 'none' or {id, email}");
-    if (next && next.id !== actor.id && next.id !== c.assignee?.id) await assertCanWorkCases(next.id, jobId);
+    if (next && next.id !== actor.id && next.id !== c.assignee?.id) await assertCanWorkCases(next.id, req.orgId, jobId);
     if ((c.assignee?.id || null) !== (next?.id || null)) {
       c.history.push({
         ...hist(actor),

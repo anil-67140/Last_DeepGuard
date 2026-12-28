@@ -1,6 +1,7 @@
 const router = require("express").Router();
-const { authenticate, requirePermission, supabase } = require("../middleware/auth.middleware");
-const { visibleJobIds, jobScope, canSeeJob } = require("../services/jobScope");
+const { authenticate, requirePermission } = require("../middleware/auth.middleware");
+const { visibleJobIds, jobScope, canSeeJob, guardJobParam } = require("../services/jobScope");
+router.param("jobId", guardJobParam); // any :jobId the caller may not see → 404
 const Case = require("../models/Case.model");
 const Transaction = require("../models/Transaction.model");
 const Job = require("../models/Job.model");
@@ -112,23 +113,18 @@ router.get("/", authenticate, view, async (req, res) => {
 
 router.get("/assignees", authenticate, work, async (req, res) => {
   try {
-    const { data, error } = await supabase.from("profiles").select("id, email, role");
-    if (error) return res.status(500).json({ error: error.message });
-    // only people who can work cases can be given one
-    let people = (data || []).filter((p) => ["admin", "auditor"].includes(p.role));
-    if (people.some((p) => !p.email)) {
-      // older profiles rows may have no email column filled — take it from Supabase Auth
-      const { data: auth } = await supabase.auth.admin.listUsers({ page: 1, perPage: 1000 });
-      const emails = new Map((auth?.users || []).map((u) => [u.id, u.email]));
-      people = people.map((p) => ({ ...p, email: p.email || emails.get(p.id) }));
-    }
+    // only people of this organization who can work cases can be given one
+    const { caseWorkers } = require("../services/org.service");
+    let people = await caseWorkers(req.orgId);
     // ?jobId=: only people who can open that file (auditors see just their own uploads)
     const jobId = str(req.query.jobId);
     if (jobId) {
-      const can = await Promise.all(people.map((p) => canSeeJob({ userId: p.id, userRole: p.role }, jobId)));
-      people = people.filter((_, i) => can[i]);
+      const sees = await Promise.all(
+        people.map((p) => canSeeJob({ orgId: req.orgId, userId: p.id, userRole: p.role }, jobId)),
+      );
+      people = people.filter((_, i) => sees[i]);
     }
-    res.json(people.filter((p) => p.email).map((p) => ({ id: p.id, email: p.email, role: p.role })));
+    res.json(people);
   } catch (err) {
     fail(res, err);
   }

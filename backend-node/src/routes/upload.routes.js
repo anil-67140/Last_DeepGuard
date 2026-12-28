@@ -1,4 +1,6 @@
 const router = require("express").Router();
+const { guardJobParam } = require("../services/jobScope");
+router.param("jobId", guardJobParam); // any :jobId outside the caller's organization → 404
 const { engineGet } = require("../services/engineInfo");
 const {
   authenticate,

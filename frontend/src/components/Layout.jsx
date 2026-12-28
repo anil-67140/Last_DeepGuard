@@ -24,9 +24,10 @@ import {
   IconMoon,
   IconMonitor,
   IconCases,
+  IconOrgs,
 } from "./icons";
 import { useTheme } from "../utils/theme";
-import { can, ROLE_LABELS } from "../utils/permissions";
+import { canAuth, ROLE_LABELS } from "../utils/permissions";
 
 const NAV_GROUPS = [
   {
@@ -36,7 +37,8 @@ const NAV_GROUPS = [
         to: "/dashboard",
         icon: IconOverview,
         label: "Dashboard",
-        hint: "Overview of all analyses",
+        hint: "Overview of your organization's analyses",
+        org: true,
       },
       {
         to: "/upload",
@@ -58,6 +60,7 @@ const NAV_GROUPS = [
         icon: IconReport,
         label: "Reports",
         hint: "PDF forensic reports",
+        org: true,
       },
     ],
   },
@@ -69,6 +72,7 @@ const NAV_GROUPS = [
         icon: IconPrecision,
         label: "Model performance",
         hint: "Accuracy & system metrics",
+        org: true,
       },
     ],
   },
@@ -81,6 +85,18 @@ const NAV_GROUPS = [
         icon: IconControls,
         label: "Admin panel",
         hint: "Users, models, logs, backups",
+      },
+    ],
+  },
+  {
+    label: "Platform",
+    items: [
+      {
+        to: "/platform",
+        icon: IconOrgs,
+        label: "Organizations",
+        hint: "Create and manage organizations",
+        permission: "platform:orgs",
       },
     ],
   },
@@ -99,6 +115,7 @@ const ROUTE_META = [
   },
   { match: "/performance", title: "Model performance" },
   { match: "/admin", title: "Admin panel" },
+  { match: "/platform", title: "Organizations" },
   {
     match: "/analysis",
     title: "Analysis results",
@@ -124,6 +141,7 @@ const ROLE_STYLE = {
   admin: "text-fuchsia-300 bg-fuchsia-500/10 border-fuchsia-500/25",
   auditor: "text-sky-300 bg-sky-500/10 border-sky-500/25",
   analyst: "text-slate-300 bg-slate-500/10 border-slate-500/25",
+  superadmin: "text-amber-300 bg-amber-500/10 border-amber-500/25",
 };
 
 /** One sidebar link. When the sidebar is collapsed (desktop) only the icon is shown, with a hover label. */
@@ -236,7 +254,7 @@ function HealthDot({ status }) {
   );
 }
 
-function UserMenu({ user, role, onLogout }) {
+function UserMenu({ user, role, superadmin, organization, onLogout }) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) return;
@@ -261,8 +279,8 @@ function UserMenu({ user, role, onLogout }) {
           <span className="block text-xs font-semibold text-slate-200 max-w-[140px] truncate">
             {name}
           </span>
-          <span className="block text-[10px] text-slate-500 capitalize">
-            {role}
+          <span className="block text-[10px] text-slate-500 capitalize max-w-[140px] truncate">
+            {role || (superadmin ? "Superadmin" : "No organization")}
           </span>
         </span>
         <ChevronDown className="w-3.5 h-3.5 text-slate-500 hidden lg:block" />
@@ -276,13 +294,20 @@ function UserMenu({ user, role, onLogout }) {
             <p className="text-sm font-semibold text-white truncate">
               {user?.email}
             </p>
-            <span
-              className={`chip mt-1.5 capitalize ${ROLE_STYLE[role] || ROLE_STYLE.analyst}`}
-            >
-              {role}
-            </span>
+            {organization?.name && (
+              <p className="text-xs text-slate-400 mt-1 truncate" title={organization.name}>
+                {organization.name}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-1.5 mt-1.5">
+              {role && (
+                <span className={`chip capitalize ${ROLE_STYLE[role] || ROLE_STYLE.analyst}`}>{role}</span>
+              )}
+              {superadmin && <span className={`chip ${ROLE_STYLE.superadmin}`}>Superadmin</span>}
+            </div>
             <p className="text-[11px] text-slate-500 mt-2 leading-snug">
-              {ROLE_LABELS[role] || ROLE_LABELS.analyst}
+              {role ? ROLE_LABELS[role] : superadmin ? ROLE_LABELS.superadmin : ""}
+              {role && superadmin ? ` ${ROLE_LABELS.superadmin}` : ""}
             </p>
           </div>
           <div className="h-px bg-slate-700 my-1" />
@@ -325,7 +350,8 @@ function ThemeChooser() {
 }
 
 export default function Layout() {
-  const { user, role } = useSelector((s) => s.auth);
+  const auth = useSelector((s) => s.auth);
+  const { user, role, superadmin, organization } = auth;
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -333,6 +359,7 @@ export default function Layout() {
   const [caseCount, setCaseCount] = useState(0);
   useEffect(() => {
     let live = true;
+    if (!role) return; // no organization (e.g. a platform superadmin): there is no case queue
     const load = () =>
       caseAPI
         .summary()
@@ -344,7 +371,7 @@ export default function Layout() {
       live = false;
       clearInterval(t);
     };
-  }, [pathname]);
+  }, [pathname, role]);
   const health = useBackendHealth();
   // The backend came back: pages showing "Can't reach the server" (LoadError) load again by themselves.
   const wasDown = useRef(false);
@@ -403,12 +430,14 @@ export default function Layout() {
     toast.success("Signed out");
   };
 
-  const groups = NAV_GROUPS.filter((g) => !g.admin || role === "admin").map(
-    (g) => ({
+  const groups = NAV_GROUPS.filter((g) => !g.admin || role === "admin" || superadmin)
+    .map((g) => ({
       ...g,
-      items: g.items.filter((i) => !i.permission || can(role, i.permission)),
-    }),
-  );
+      items: g.items.filter(
+        (i) => (!i.permission || canAuth(auth, i.permission)) && (!i.org || !!role),
+      ),
+    }))
+    .filter((g) => g.items.length > 0);
   const meta = ROUTE_META.find((m) => pathname.startsWith(m.match)) || {
     title: "DeepGuard",
   };
@@ -466,8 +495,11 @@ export default function Layout() {
               <p className="font-semibold text-white text-[15px] leading-none">
                 DeepGuard
               </p>
-              <p className="text-[11px] text-slate-500 mt-1">
-                AML investigation
+              <p
+                className="text-[11px] text-slate-500 mt-1 max-w-[150px] truncate"
+                title={organization?.name || undefined}
+              >
+                {organization?.name || (superadmin ? "Platform console" : "AML investigation")}
               </p>
             </div>
           </div>
@@ -569,7 +601,13 @@ export default function Layout() {
             <HealthDot status={health} />
             <ThemeToggle />
             <div className="w-px h-6 bg-slate-700 mx-1 hidden sm:block" />
-            <UserMenu user={user} role={role} onLogout={handleLogout} />
+            <UserMenu
+              user={user}
+              role={role}
+              superadmin={superadmin}
+              organization={organization}
+              onLogout={handleLogout}
+            />
           </div>
         </header>
 

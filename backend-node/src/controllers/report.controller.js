@@ -698,7 +698,8 @@ const generateReport = async (req, res) => {
     const jobId = String(req.params.jobId);
 
     // Same visibility rule as the rest of the app (services/jobScope.js).
-    const job = await Job.findOne({ ...jobFilter(req), jobId });
+    const f = jobFilter(req);
+    const job = f ? await Job.findOne({ ...f, jobId }) : null;
     if (!job) return res.status(404).json({ error: "Job not found" });
     if (job.status !== "completed") {
       return res
@@ -803,7 +804,8 @@ const generateReport = async (req, res) => {
 const verifyReport = async (req, res) => {
   try {
     const jobId = String(req.params.jobId);
-    const job = await Job.findOne({ ...jobFilter(req), jobId }).lean();
+    const f = jobFilter(req);
+    const job = f ? await Job.findOne({ ...f, jobId }).lean() : null;
     if (!job) return res.status(404).json({ error: "Job not found" });
     if (!job.reportHash) {
       return res

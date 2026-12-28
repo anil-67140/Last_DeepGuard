@@ -33,7 +33,7 @@ const getTransactionGraph = async (req, res) => {
       : "both";
 
     // transactionId is only unique within a job, so scope by jobId when given.
-    // Only analyses this user may see (auditors: their own uploads).
+    // Only analyses this user may see (own organization; auditors: their own uploads).
     if (jobId && !(await canSeeJob(req, jobId)))
       return res.status(404).json({ error: "Transaction not found" });
     const startTx = await Transaction.findOne(

@@ -1,6 +1,6 @@
 const router = require("express").Router();
 const { authenticate } = require("../middleware/auth.middleware");
-const { jobFilter, seesAllJobs } = require("../services/jobScope");
+const { jobFilter } = require("../services/jobScope");
 const { withUploaders } = require("../services/uploaders");
 const Job = require("../models/Job.model");
 const { engineGet } = require("../services/engineInfo");
@@ -15,7 +15,8 @@ const {
 // summary (risk levels, typologies, score histogram, top alerts — see services/jobSummary.service.js), so this just
 // merges a few hundred bytes per job. It used to scan every transaction ever saved (5-7 s, growing with every file).
 //
-// Admins and analysts see every analysis, auditors only their own (services/jobScope.js).
+// Always the signed-in user's OWN ORGANIZATION; inside it admins and analysts see every analysis, auditors only their
+// own (services/jobScope.js).
 const EMPTY_TOTALS = {
   jobCount: 0,
   totalTransactions: 0,
@@ -25,15 +26,16 @@ const EMPTY_TOTALS = {
 
 router.get("/overview", authenticate, async (req, res) => {
   try {
-    const all = seesAllJobs(req.userRole);
-    const cacheKey = all ? "overview:all" : `overview:${req.userId}`;
-    const cached = overviewCache.get(cacheKey);
+    const filter = jobFilter(req);
+    const all = !!filter && !filter.userId;
+    const cacheKey = !filter ? null : all ? `overview:org:${req.orgId}` : `overview:${req.orgId}:${req.userId}`;
+    const cached = cacheKey && overviewCache.get(cacheKey);
     if (cached) return res.json(cached);
 
-    const jobs = await Job.find(jobFilter(req))
+    const jobs = filter ? await Job.find(filter)
       .sort({ createdAt: -1 })
       .limit(500)
-      .lean();
+      .lean() : [];
     const completed = jobs.filter((j) => j.status === "completed");
 
     const totals = { ...EMPTY_TOTALS, jobCount: jobs.length };
@@ -57,10 +59,11 @@ router.get("/overview", authenticate, async (req, res) => {
       insights: merged.insights,
       totals,
       scope: all ? "all" : "user",
+      organization: req.orgName || null,
       summaryPending,
     };
     // while summaries are still being built, keep the cache short so the finished numbers appear quickly
-    overviewCache.set(cacheKey, payload, summaryPending > 0 ? 5000 : undefined);
+    if (cacheKey) overviewCache.set(cacheKey, payload, summaryPending > 0 ? 5000 : undefined);
     res.json(payload);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -91,6 +94,8 @@ router.get("/overview", authenticate, async (req, res) => {
  */
 router.get("/performance", authenticate, async (req, res) => {
   try {
+    // system figures are the caller's organization's own analyses; the model numbers are the shared trained model
+    const scope = jobFilter(req) || { jobId: { $in: [] } };
     const [modelInfoResult, jobStatsResult, recentJobsResult] =
       await Promise.allSettled([
         // cached for 30 s (stale-on-error): the engine is busy while a file is processed, and this page must not hang or
@@ -99,7 +104,7 @@ router.get("/performance", authenticate, async (req, res) => {
           data,
         })),
         Job.aggregate([
-          { $match: { ...jobFilter(req), status: "completed" } },
+          { $match: { ...scope, status: "completed" } },
           {
             $group: {
               _id: null,
@@ -114,7 +119,7 @@ router.get("/performance", authenticate, async (req, res) => {
             },
           },
         ]),
-        Job.find({ ...jobFilter(req), status: "completed" })
+        Job.find({ ...scope, status: "completed" })
           .sort({ createdAt: -1 })
           .limit(20)
           .select(

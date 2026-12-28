@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { adminAPI, saveBlob } from "../utils/api";
+import { useSelector } from "react-redux";
+import { canAuth, useCan } from "../utils/permissions";
 import { useSearchParams } from "react-router-dom";
 import {
   PageHeader,
@@ -32,13 +34,15 @@ import { formatDuration, getJobTiming } from "../utils/duration";
 import { breakdownText } from "../components/JobTime";
 import { formatDistanceToNow } from "date-fns";
 
+// Organization admins manage their own organization (overview, users, logs, its queue) and can view the model
+// settings; the platform superadmin changes the shared model settings and runs the whole-database backups.
 const TABS = [
-  { id: "overview", label: "Overview", icon: LayoutGrid },
-  { id: "users", label: "Users", icon: Users },
-  { id: "models", label: "AI Models", icon: Sliders },
-  { id: "queue", label: "Queue", icon: ListOrdered },
-  { id: "backups", label: "Backups", icon: Database },
-  { id: "logs", label: "System Logs", icon: ScrollText },
+  { id: "overview", label: "Overview", icon: LayoutGrid, permission: "admin:users" },
+  { id: "users", label: "Users", icon: Users, permission: "admin:users" },
+  { id: "models", label: "AI Models", icon: Sliders, permission: "admin:models" },
+  { id: "queue", label: "Queue", icon: ListOrdered, permission: "admin:queue" },
+  { id: "backups", label: "Backups", icon: Database, permission: "admin:backups" },
+  { id: "logs", label: "System Logs", icon: ScrollText, permission: "admin:logs" },
 ];
 
 // Catches any render-time crash in whatever tab is currently showing (e.g. an
@@ -86,22 +90,28 @@ class TabErrorBoundary extends React.Component {
 export default function AdminPage() {
   // The open tab lives in the URL (?tab=users), so a refresh or a shared link opens the same tab.
   const [params, setParams] = useSearchParams();
-  const tab = TABS.some((t) => t.id === params.get("tab"))
-    ? params.get("tab")
-    : "overview";
-  const setTab = (id) =>
-    setParams(id === "overview" ? {} : { tab: id }, { replace: true });
+  const auth = useSelector((s) => s.auth);
+  const tabs = TABS.filter((t) => canAuth(auth, t.permission));
+  const first = tabs[0]?.id || "overview";
+  const tab = tabs.some((t) => t.id === params.get("tab")) ? params.get("tab") : first;
+  const setTab = (id) => setParams(id === first ? {} : { tab: id }, { replace: true });
+  const orgName = auth.organization?.name;
 
   return (
     <div className="page">
       <PageHeader
         icon={SettingsIcon}
         title="Admin panel"
-        sub="Manage users, AI model settings, the processing queue, backups and system logs."
+        eyebrow={orgName && auth.role === "admin" ? orgName : auth.superadmin ? "Platform" : undefined}
+        sub={
+          auth.role === "admin"
+            ? `Manage ${orgName || "your organization"}'s users, its processing queue and its logs${auth.superadmin ? ", plus the shared AI model settings and backups" : ""}.`
+            : "The shared AI model settings, the processing queue of every organization, and the database backups."
+        }
       />
 
       <div className="flex items-center gap-1 border-b border-slate-700 overflow-x-auto w-full">
-        {TABS.map(({ id, label, icon: Icon }) => (
+        {tabs.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             onClick={() => setTab(id)}
@@ -334,18 +344,19 @@ function UsersTab() {
 
   const handleCreate = async (e) => {
     e.preventDefault();
-    if (!form.email || !form.password) {
-      toast.error("Email and password are required");
+    if (!form.email) {
+      toast.error("Email is required");
       return;
     }
-    if (form.password.length < 6) {
+    // the password is only needed for a brand-new account; someone who already signed up is just added
+    if (form.password && form.password.length < 6) {
       toast.error("Password must be at least 6 characters");
       return;
     }
     setCreating(true);
     try {
-      await adminAPI.createUser(form);
-      toast.success(`User ${form.email} created`);
+      const { data } = await adminAPI.createUser(form);
+      toast.success(data?.created === false ? `${form.email} added to your organization` : `User ${form.email} created`);
       setForm({ email: "", password: "", role: "auditor" });
       setShowForm(false);
       load();
@@ -425,16 +436,15 @@ function UsersTab() {
             </div>
             <div>
               <label className="block text-xs text-slate-400 mb-1">
-                Password
+                Password <span className="text-slate-500">(new accounts)</span>
               </label>
               <input
                 type="text"
-                required
                 value={form.password}
                 onChange={(e) =>
                   setForm((f) => ({ ...f, password: e.target.value }))
                 }
-                placeholder="min. 6 characters"
+                placeholder="leave empty if they signed up"
                 className="input text-xs h-8 w-40"
               />
             </div>
@@ -585,6 +595,7 @@ function UsersTab() {
 // FR-14: Manage AI Models
 // ─────────────────────────────────────────────
 function ModelsTab() {
+  const canEdit = useCan("admin:modelsEdit"); // the model is shared by every organization
   const [config, setConfig] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -699,6 +710,13 @@ function ModelsTab() {
 
   return (
     <div className="space-y-6">
+      {!canEdit && (
+        <Notice tone="info">
+          The AI model is shared by every organization on this platform, so its settings are read-only here. The platform
+          administrator (superadmin) can change them.
+        </Notice>
+      )}
+      <fieldset disabled={!canEdit} className="space-y-6 min-w-0 disabled:opacity-90">
       <div className="card-glass">
         <h3 className="text-sm font-semibold text-white mb-1">
           Fraud Threshold
@@ -909,6 +927,7 @@ function ModelsTab() {
           </p>
         </div>
       )}
+      </fieldset>
     </div>
   );
 }

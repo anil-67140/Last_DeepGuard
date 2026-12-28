@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
-import { supabase, fetchRole } from "../utils/api";
+import { supabase, fetchAccess } from "../utils/api";
 import { setUser } from "../store";
 import toast from "react-hot-toast";
 import { Eye, EyeOff, Loader2, MailCheck } from "lucide-react";
@@ -42,7 +42,7 @@ export default function LoginPage() {
     setLoading(true);
     try {
       if (isRegister) {
-        // No role is sent: new accounts are always the view-only 'analyst'. The database trigger creates the
+        // No role is sent: new accounts belong to no organization until an admin adds them. The database trigger creates the
         // row in the `profiles` table; admins are promoted only by an existing admin.
         const { data, error } = await supabase.auth.signUp({
           email,
@@ -57,7 +57,7 @@ export default function LoginPage() {
         }
         if (data.session) {
           // Email confirmation is switched OFF in Supabase: the user is already signed in.
-          toast.success("Account created — view-only until an admin grants more access.");
+          toast.success("Account created. Ask your organization's admin to add this email — until then it sees no data.");
         } else {
           setConfirmEmail(email); // show the "check your email" screen
           setPassword("");
@@ -69,8 +69,8 @@ export default function LoginPage() {
           password,
         });
         if (error) throw error;
-        const role = await fetchRole(data.session.access_token);
-        dispatch(setUser({ user: data.user, session: data.session, role }));
+        const access = await fetchAccess(data.session.access_token);
+        dispatch(setUser({ user: data.user, session: data.session, access }));
         toast.success("Welcome back!");
         navigate("/dashboard");
       }
@@ -108,9 +108,9 @@ export default function LoginPage() {
         password: p,
       });
       if (error) throw error;
-      const realRole = await fetchRole(data.session.access_token);
+      const access = await fetchAccess(data.session.access_token);
       dispatch(
-        setUser({ user: data.user, session: data.session, role: realRole }),
+        setUser({ user: data.user, session: data.session, access }),
       );
       navigate("/dashboard");
     } catch (err) {
@@ -159,7 +159,7 @@ export default function LoginPage() {
             </h1>
             <p className="text-[15px] text-slate-400 mt-2 mb-8">
               {isRegister
-                ? "New accounts are view-only. An admin can then let you upload and analyse files."
+                ? "After you confirm your email, your organization's admin adds you. Until then you see no data."
                 : "Sign in to review alerts, trace accounts and issue forensic reports."}
             </p>
 

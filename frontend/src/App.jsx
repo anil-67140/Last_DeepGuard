@@ -1,9 +1,9 @@
 import { useEffect, Suspense } from "react";
 import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { supabase, fetchRole } from "./utils/api";
+import { supabase, fetchAccess } from "./utils/api";
 import { setUser, clearUser, setAuthReady, store } from "./store";
-import { can } from "./utils/permissions";
+import { canAuth } from "./utils/permissions";
 
 import Layout from "./components/Layout";
 import { PageLoader } from "./components/ui";
@@ -20,20 +20,40 @@ const {
   AdminPage,
   CasesPage,
   AccountPage,
+  PlatformPage,
+  NoOrganizationPage,
 } = pages;
 
-function ProtectedRoute({ children, adminOnly = false, permission = null }) {
-  const { user, role, ready } = useSelector((s) => s.auth);
+// Where "home" is: the dashboard for members of an organization, the Organizations console for a superadmin who is in
+// no organization.
+const homeFor = (auth) => (!auth.role && auth.superadmin ? "/platform" : "/dashboard");
+
+function ProtectedRoute({ children, adminOnly = false, permission = null, org = false }) {
+  const auth = useSelector((s) => s.auth);
+  const { user, role, ready, superadmin } = auth;
   // Wait for the stored session to be restored before deciding — otherwise every page refresh
   // redirects to /login (and /admin to /dashboard) before the user/role have loaded.
   if (!ready) return <PageLoader full />;
   if (!user) return <Navigate to="/login" replace />;
-  if (adminOnly && role !== "admin")
-    return <Navigate to="/dashboard" replace />;
+  // the organization's admin, or the platform superadmin (for the shared parts: model settings, queue, backups)
+  if (adminOnly && role !== "admin" && !superadmin) return <Navigate to={homeFor(auth)} replace />;
   // FR-17: each role only reaches the pages its permissions allow
-  if (permission && !can(role, permission))
-    return <Navigate to="/dashboard" replace />;
+  if (permission && !canAuth(auth, permission)) return <Navigate to={homeFor(auth)} replace />;
+  // pages that show an organization's data
+  if (org && !role) return <Navigate to={homeFor(auth)} replace />;
   return children;
+}
+
+/** Signed in, but in no organization (or a suspended one) and not a superadmin: explain instead of empty pages. */
+function OrgGate({ children }) {
+  const { role, superadmin, accessKnown } = useSelector((s) => s.auth);
+  if (accessKnown && !role && !superadmin) return <NoOrganizationPage />;
+  return children;
+}
+
+function Home() {
+  const auth = useSelector((s) => s.auth);
+  return <Navigate to={homeFor(auth)} replace />;
 }
 
 // FR-3: end the session after a period of inactivity (default 30 min, VITE_IDLE_TIMEOUT_MIN to change).
@@ -84,15 +104,18 @@ export default function App() {
     // is momentarily unreachable we keep the role we already had for the same user instead of silently demoting
     // an admin/auditor to "analyst" (their menu items used to vanish until a reload).
     const applySession = async (session) => {
-      let role = null;
+      let access = null;
       try {
-        role = await fetchRole(session.access_token);
+        access = await fetchAccess(session.access_token);
       } catch {
-        /* backend down: fall back to least privilege */
+        /* backend down */
       }
       const prev = store.getState().auth;
-      if (!role && prev.user?.id === session.user?.id) role = prev.role;
-      dispatch(setUser({ user: session.user, session, role })); // role from the profiles table
+      if (!access && prev.user?.id === session.user?.id)
+        access = { role: prev.role, superadmin: prev.superadmin, organization: prev.organization };
+      // organization + role from the backend; backend unreachable on first load → no access until it answers
+      // backend unreachable on the first load: access stays unknown (pages show their own "can't reach" state)
+      dispatch(setUser({ user: session.user, session, access }));
     };
 
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -124,12 +147,21 @@ export default function App() {
           path="/"
           element={
             <ProtectedRoute>
-              <Layout />
+              <OrgGate>
+                <Layout />
+              </OrgGate>
             </ProtectedRoute>
           }
         >
-          <Route index element={<Navigate to="/dashboard" replace />} />
-          <Route path="dashboard" element={<DashboardPage />} />
+          <Route index element={<Home />} />
+          <Route
+            path="dashboard"
+            element={
+              <ProtectedRoute org>
+                <DashboardPage />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="upload"
             element={
@@ -138,12 +170,20 @@ export default function App() {
               </ProtectedRoute>
             }
           />
-          <Route path="analysis/:jobId" element={<AnalysisPage />} />
-          <Route path="graph/:transactionId" element={<GraphPage />} />
-          <Route path="cases" element={<CasesPage />} />
-          <Route path="accounts/:account" element={<AccountPage />} />
-          <Route path="reports" element={<ReportsPage />} />
-          <Route path="performance" element={<PerformancePage />} />
+          <Route path="analysis/:jobId" element={<ProtectedRoute org><AnalysisPage /></ProtectedRoute>} />
+          <Route path="graph/:transactionId" element={<ProtectedRoute org><GraphPage /></ProtectedRoute>} />
+          <Route path="cases" element={<ProtectedRoute org><CasesPage /></ProtectedRoute>} />
+          <Route path="accounts/:account" element={<ProtectedRoute org><AccountPage /></ProtectedRoute>} />
+          <Route path="reports" element={<ProtectedRoute org><ReportsPage /></ProtectedRoute>} />
+          <Route path="performance" element={<ProtectedRoute org><PerformancePage /></ProtectedRoute>} />
+          <Route
+            path="platform"
+            element={
+              <ProtectedRoute permission="platform:orgs">
+                <PlatformPage />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="admin"
             element={
@@ -154,7 +194,7 @@ export default function App() {
           />
         </Route>
 
-        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        <Route path="*" element={<Home />} />
       </Routes>
     </Suspense>
   );

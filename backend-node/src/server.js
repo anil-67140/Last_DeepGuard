@@ -30,7 +30,7 @@ const {
   recoverInterruptedJobs,
 } = require("./controllers/upload.controller");
 const { auditTrail } = require("./middleware/audit.middleware");
-const { verifyToken, getRole } = require("./middleware/auth.middleware");
+const { verifyToken, getAccess } = require("./middleware/auth.middleware");
 const { canSeeJob } = require("./services/jobScope");
 const { createBackupService } = require("./services/backup.service");
 const {
@@ -41,6 +41,9 @@ const Job = require("./models/Job.model");
 const Transaction = require("./models/Transaction.model");
 const AuditLog = require("./models/AuditLog.model");
 const Case = require("./models/Case.model");
+const Organization = require("./models/Organization.model");
+const Membership = require("./models/Membership.model");
+const { migrateLegacyData } = require("./services/org.service");
 
 const { errorHandler } = require("./middleware/error.middleware");
 
@@ -66,6 +69,7 @@ io.use(async (socket, next) => {
     const token = socket.handshake.auth?.token;
     const user = token ? await verifyToken(token) : null;
     if (!user) return next(new Error("Authentication required"));
+    socket.data.userId = user.id;
     socket.data.user = user;
     next();
   } catch (e) {
@@ -75,12 +79,12 @@ io.use(async (socket, next) => {
 
 io.on("connection", (socket) => {
   console.log(`🔌 Client connected: ${socket.id}`);
+  // live progress follows the same rule as the pages: own organization, and auditors only their own files
   socket.on("join_job", async (jobId) => {
     if (typeof jobId !== "string" || jobId.length > 64) return;
     try {
-      // live progress follows the same rule as the pages: auditors only get their own files
-      const { user } = socket.data;
-      const who = { userId: user.id, userRole: await getRole(user) };
+      const a = await getAccess(socket.data.user);
+      const who = { orgId: a.role ? a.orgId : null, userRole: a.role, userId: socket.data.userId };
       if (await canSeeJob(who, jobId)) socket.join(`job_${jobId}`);
     } catch (err) {
       console.warn("join_job failed:", err.message);
@@ -138,6 +142,7 @@ app.use("/api/admin", adminRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/cases", require("./routes/case.routes"));
 app.use("/api/accounts", require("./routes/account.routes"));
+app.use("/api/platform", require("./routes/platform.routes"));
 
 // ── Health Check ──
 app.get("/api/health", (req, res) => {
@@ -153,7 +158,7 @@ app.use(errorHandler);
 
 // ── FR-20: Backup service, shared by admin.routes.js and the daily scheduler ──
 const backupService = createBackupService({
-  models: { jobs: Job, transactions: Transaction, auditLogs: AuditLog, cases: Case },
+  models: { jobs: Job, transactions: Transaction, auditLogs: AuditLog, cases: Case, organizations: Organization, memberships: Membership },
   dir: process.env.BACKUP_DIR || path.join(__dirname, "../backups"),
   retentionDays: parseInt(process.env.BACKUP_RETENTION_DAYS || "30", 10),
 });
@@ -165,6 +170,9 @@ const PORT = process.env.PORT || 4000;
 async function startServer() {
   try {
     await connectMongoDB();
+
+    // Organizations: everything from before organizations existed goes to the "Default organization" (one-time)
+    await migrateLegacyData().catch((e) => console.warn(`⚠️  Organization migration: ${e.message}`));
 
     // FR-18: queue must exist before the upload route can accept files
     await initUploadQueue(io);

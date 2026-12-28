@@ -5,9 +5,24 @@ const {
   createAuthClient,
   authenticate,
   upsertProfile,
-  getRole,
+  getAccess,
   invalidateToken,
 } = require("../middleware/auth.middleware");
+
+// What the frontend needs to know about the signed-in account: its organization, its role there and whether it is a
+// platform superadmin. role is null when the account is in no (active) organization.
+function accessPayload(access) {
+  const role = access.role && access.orgId ? access.role : null;
+  return {
+    role,
+    superadmin: !!access.superadmin,
+    organization: access.orgName
+      ? { id: access.orgId, name: access.orgName, slug: access.orgSlug, status: access.orgStatus }
+      : null,
+    permissions: permissionsFor(role, !!access.superadmin),
+    roleDescription: role ? ROLE_LABELS[role] : access.superadmin ? ROLE_LABELS.superadmin : null,
+  };
+}
 const {
   permissionsFor,
   ROLE_LABELS,
@@ -23,20 +38,20 @@ router1.post("/login", async (req, res) => {
       password,
     });
     if (error) return res.status(401).json({ error: error.message });
-    const role = await getRole(data.user);
+    const access = await getAccess(data.user);
     res.json({
       user: data.user,
       session: data.session,
-      role,
-      permissions: permissionsFor(role),
+      ...accessPayload(access),
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// Register — public sign-up. The role is ALWAYS the read-only 'analyst' here; any "role" sent
-// by the client is ignored. An admin promotes the account to auditor/admin from the Admin panel.
+// Register — public sign-up. The account starts in NO organization (so it sees no one's data) and with the read-only
+// 'analyst' role in the profiles table; any "role" sent by the client is ignored. An organization admin (or the
+// platform superadmin) then adds it to their organization with the right role.
 router1.post("/register", async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -73,11 +88,22 @@ router1.post("/register", async (req, res) => {
         e.message,
       );
     }
+    try {
+      const Membership = require("../models/Membership.model");
+      await Membership.updateOne(
+        { userId: data.user.id },
+        { $setOnInsert: { userId: data.user.id, email: String(data.user.email).toLowerCase(), orgId: null, role: null, superadmin: false } },
+        { upsert: true },
+      );
+    } catch (e) {
+      console.error("⚠️  Registered, but recording the account failed:", e.message);
+    }
     res.json({
       user: data.user,
       role: LEAST_PRIVILEGED_ROLE,
+      organization: null,
       message:
-        "Registration successful. Your account is view-only until an admin grants more access.",
+        "Registration successful. Ask your organization's admin to add this email to your organization; until then the account sees no data.",
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -89,9 +115,14 @@ router1.get("/me", authenticate, (req, res) => {
   res.json({
     id: req.userId,
     email: req.user.email,
-    role: req.userRole,
-    permissions: permissionsFor(req.userRole),
-    roleDescription: ROLE_LABELS[req.userRole],
+    ...accessPayload({
+      role: req.userRole,
+      orgId: req.orgId,
+      orgName: req.orgName,
+      orgSlug: req.orgSlug,
+      orgStatus: req.orgStatus,
+      superadmin: req.isSuperadmin,
+    }),
   });
 });
 

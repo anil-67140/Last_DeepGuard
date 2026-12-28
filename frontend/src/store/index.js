@@ -9,6 +9,9 @@ const authSlice = createSlice({
     user: null,
     session: null,
     role: "analyst",
+    superadmin: false, // platform superadmin: manages organizations
+    organization: null, // { id, name, slug, status } — null when the account is in no organization
+    accessKnown: false,
     loading: false,
     ready: false,
   },
@@ -21,15 +24,28 @@ const authSlice = createSlice({
       const isDemo =
         import.meta.env.VITE_ENABLE_DEMO === "true" &&
         String(payload.user?.id || "").startsWith("demo-");
-      state.role =
-        payload.role ||
-        (isDemo ? payload.user?.user_metadata?.role : null) ||
-        "analyst";
+      // role is null for an account that is in no (active) organization yet — it then sees no data
+      const access = payload.access;
+      state.accessKnown = !!access || isDemo; // false: the backend could not be asked yet
+      if (access) {
+        state.role = access.role || null;
+        state.superadmin = !!access.superadmin;
+        state.organization = access.organization || null;
+      } else {
+        state.role =
+          payload.role ||
+          (isDemo ? payload.user?.user_metadata?.role : null) ||
+          "analyst";
+        if (isDemo) state.organization = { id: "demo", name: "Demo organization", status: "active" };
+      }
     },
     clearUser: (state) => {
       state.user = null;
       state.session = null;
       state.role = "analyst";
+      state.superadmin = false;
+      state.organization = null;
+      state.accessKnown = false;
       state.ready = true;
     },
     setAuthReady: (state) => {

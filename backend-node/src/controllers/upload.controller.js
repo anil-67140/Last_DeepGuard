@@ -30,7 +30,7 @@ const BATCH_SIZE = parseInt(process.env.BATCH_SIZE || "50000", 10);
 // Mongo writes are split into chunks of this many documents so no single insert freezes the event loop for long.
 const INSERT_CHUNK = parseInt(process.env.INSERT_CHUNK || "10000", 10);
 
-// Who may see which job: admins and analysts all of them, auditors only their own.
+// Who may see which job: only the caller's organization; inside it admins and analysts all, auditors only their own.
 const { jobFilter } = require("../services/jobScope");
 const { withUploaders } = require("../services/uploaders");
 
@@ -475,7 +475,7 @@ async function getUploadQueue() {
  * Queue counters + WHICH files are running / waiting (with live progress from the Job documents) + the latest
  * finished ones, so the admin Queue tab can show real jobs instead of bare numbers.
  */
-async function getQueueStatus() {
+async function getQueueStatus(orgId = null) {
   const q = await getUploadQueue();
   const status = await q.getStatus();
   const FIELDS =
@@ -484,10 +484,12 @@ async function getQueueStatus() {
   try {
     ids = await q.listJobIds();
   } catch (_) {}
+  // an organization admin sees only their organization's jobs; the platform superadmin (orgId null) sees all
+  const scope = orgId ? { orgId } : {};
   const [inFlight, recent, dbCounts] = await Promise.all([
-    Job.find({ status: { $nin: ["completed", "failed"] } }).sort({ createdAt: 1 }).limit(50).select(FIELDS).lean(),
-    Job.find({ status: { $in: ["completed", "failed"] } }).sort({ updatedAt: -1 }).limit(8).select(FIELDS).lean(),
-    Job.aggregate([{ $group: { _id: "$status", n: { $sum: 1 } } }]),
+    Job.find({ ...scope, status: { $nin: ["completed", "failed"] } }).sort({ createdAt: 1 }).limit(50).select(FIELDS).lean(),
+    Job.find({ ...scope, status: { $in: ["completed", "failed"] } }).sort({ updatedAt: -1 }).limit(8).select(FIELDS).lean(),
+    Job.aggregate([{ $match: scope }, { $group: { _id: "$status", n: { $sum: 1 } } }]),
   ]);
   const pos = new Map(ids.waiting.map((id, i) => [id, i + 1]));
   const running = new Set(ids.active);
@@ -798,6 +800,7 @@ const uploadFile = async (req, res) => {
       await Job.create({
         jobId,
         userId: req.userId,
+        orgId: req.orgId, // the uploader's organization owns the analysis
         uploadedBy: { email: req.user?.email || "", role: req.userRole },
         fileName: req.file.filename,
         originalName: req.file.originalname,
@@ -844,9 +847,10 @@ const uploadFile = async (req, res) => {
 const getJobStatus = async (req, res) => {
   try {
     const { jobId } = req.params;
-    const job = await Job.findOne({ ...jobFilter(req), jobId })
-      .select("-summary")
-      .lean();
+    const f = jobFilter(req);
+    const job = f
+      ? await Job.findOne({ ...f, jobId: String(jobId) }).select("-summary").lean()
+      : null;
     if (!job) return res.status(404).json({ error: "Job not found" });
     res.json((await withUploaders([job]))[0]);
   } catch (err) {
@@ -859,7 +863,9 @@ const getJobStatus = async (req, res) => {
  */
 const getUserJobs = async (req, res) => {
   try {
-    const jobs = await Job.find(jobFilter(req))
+    const f = jobFilter(req);
+    if (!f) return res.json([]);
+    const jobs = await Job.find(f)
       .sort({ createdAt: -1 })
       .limit(20)
       .select("-__v -summary")

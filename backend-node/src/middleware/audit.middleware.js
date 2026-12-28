@@ -27,6 +27,14 @@ const RULES = {
   "POST /api/cases/bulk": "case_bulk_updated",
   "GET /api/cases/:jobId/:transactionId/sar": "sar_drafted",
   "GET /api/cases/labels/export": "labels_exported",
+  "POST /api/platform/organizations": "org_created",
+  "PATCH /api/platform/organizations/:orgId": "org_updated",
+  "DELETE /api/platform/organizations/:orgId": "org_deleted",
+  "POST /api/platform/organizations/:orgId/members": "org_member_added",
+  "PATCH /api/platform/organizations/:orgId/members/:userId": "org_member_role_changed",
+  "DELETE /api/platform/organizations/:orgId/members/:userId": "org_member_removed",
+  "POST /api/platform/superadmins": "platform_superadmin_added",
+  "DELETE /api/platform/superadmins/:email": "platform_superadmin_removed",
 };
 
 const SENSITIVE = /password|token|secret|key/i;
@@ -51,9 +59,11 @@ function auditTrail(req, res, next) {
       AuditLog.create({
         userId: req.user?.id,
         email: req.user?.email || (isLogin ? String(req.body?.email || "").slice(0, 200) : undefined),
-        role: req.userRole,
+        role: req.userRole || (req.isSuperadmin ? "superadmin" : undefined),
+        // the organization the action happened in; platform actions are kept apart (null)
+        orgId: /^(org_|platform_)/.test(finalAction) ? null : req.orgId ?? null,
         action: finalAction,
-        target: (params.transactionId && `${params.jobId}/${params.transactionId}`) || params.jobId || params.userId || params.id || params.name || (req.file && req.file.originalname) || undefined,
+        target: (params.transactionId && `${params.jobId}/${params.transactionId}`) || params.jobId || params.orgId || params.userId || params.id || params.name || (req.file && req.file.originalname) || undefined,
         details: { method: req.method, path: req.originalUrl.split("?")[0], body: safeBody(req.body) },
         ip: req.ip,
         statusCode: res.statusCode,

@@ -65,6 +65,10 @@ jobs:
         working-directory: backend-node
         run: npm ci
 
+      # the organization test listens to live progress the way the web app does
+      - name: Install socket client for the tests
+        run: npm install --no-save --no-package-lock socket.io-client@^4.7.5
+
       - name: Start services
         run: |
           node tests/e2e/fake-supabase.js > fake-supabase.log 2>&1 &
@@ -78,12 +82,16 @@ jobs:
           AI_ENGINE_URL=http://127.0.0.1:8000
           SMTP_DRY_RUN=true
           REPORT_SIGNING_KEY=ci-signing-key
+          SUPERADMIN_EMAILS=boss@test.dev
           ENV
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:8000/health && break; sleep 2; done
           (cd backend-node && node src/server.js > ../backend.log 2>&1 &)
 
       - name: Smoke test
         run: node tests/e2e/smoke.js
+
+      - name: Organization isolation test
+        run: node tests/e2e/orgs.js
 
       - name: Service logs
         if: always()
