@@ -77,6 +77,11 @@ with TestClient(main.app) as c:
     low=c.post('/analyze/batch',json={'transactions':txs[:1000]}).json()['results']; fl=[x for x in low if x['is_fraud']]
     print('   threshold 0.002: flagged',len(fl)); assert fl and all(x['fraud_category']!='Clean' for x in fl)
     assert c.patch('/models/config',json={'ensemble_threshold':r.default_threshold}).json()['threshold_costs'] is None
+    # an organization's own threshold: only for that request, same scores, and reported back
+    body={'transactions':txs[:1000]}; d=c.post('/analyze/batch',json=body).json(); o=c.post('/analyze/batch',json={**body,'threshold':0.002}).json()
+    assert o['summary']['threshold']==0.002 and d['summary']['threshold']==r.default_threshold==r.ensemble_threshold
+    assert o['summary']['flagged_count']==len(fl)>=d['summary']['flagged_count'] and [x['risk_score'] for x in o['results']]==[x['risk_score'] for x in d['results']]
+    assert c.post('/analyze/batch',json={**body,'threshold':0}).status_code==422
     # --- G) drift: a training-like file passes, changed files are reported, batches add up to the whole
     import drift
     ref=r.drift_reference; day=ref['periods'][4]; assert ref and len(ref['periods'])>=5

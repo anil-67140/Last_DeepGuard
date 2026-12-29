@@ -5,6 +5,7 @@ import { ArrowLeft, Download, Eye, Loader2 } from "lucide-react";
 import { platformAPI, reportAPI, openOrgView, saveBlob } from "../utils/api";
 import { PageHeader, LoadError, MiniStat, Segmented, SkeletonStats, SkeletonTable, timeAgo, nf } from "../components/ui";
 import { StatusChip } from "./PlatformPage";
+import { scoreText } from "../utils/costThreshold";
 
 /** One organization's work, for the superadmin: files with results, people, and what was done. Never two at once. */
 const ACTIONS = {
@@ -19,6 +20,7 @@ const ACTIONS = {
   case_bulk_updated: "Updated several cases",
   sar_drafted: "Drafted a SAR",
   labels_exported: "Exported case decisions",
+  threshold_changed: "Changed the alert threshold",
 };
 const JOB_TONE = { completed: "text-emerald-300", failed: "text-red-300" };
 const ago = (d) => (d ? timeAgo(d) : "—");
@@ -211,7 +213,7 @@ export default function OrgActivityPage() {
                     </Td>
                     <Td>{ACTIONS[a.action] || a.action.replace(/_/g, " ")}</Td>
                     <Td>
-                      {[a.file, a.transactionId && `transaction ${a.transactionId}`, a.person, a.change?.replace(/_/g, " ")]
+                      {[a.file, a.transactionId && `transaction ${a.transactionId}`, a.person, a.change?.replace(/_/g, " "), a.threshold === "platform" ? "platform default" : a.threshold != null && `${scoreText(a.threshold * 100)} / 100`]
                         .filter(Boolean)
                         .join(" · ") || "—"}
                     </Td>

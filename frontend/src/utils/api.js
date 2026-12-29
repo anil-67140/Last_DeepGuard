@@ -227,6 +227,8 @@ export const adminAPI = {
   // FR-14: Manage AI Models
   getModelConfig: () => api.get("/admin/model-config"),
   updateModelConfig: (payload) => api.patch("/admin/model-config", payload),
+  // the organization's own threshold: { ensemble_threshold, threshold_costs? } or { use_platform: true }
+  updateOrgThreshold: (payload) => api.patch("/admin/threshold", payload),
   // FR-15: System Logs
   getLogs: (params) => api.get("/admin/logs", { params }),
   // FR-18: Bulk Processing Queue

@@ -348,6 +348,39 @@ function finish() {
   r = await call(aAdmin, "/admin/backups");
   ok("org admin cannot list backups (403)", r.status === 403);
 
+  // ── every organization has its own alert threshold
+  const cfg = async (t, opt) => (await call(t, "/admin/model-config", opt)).body;
+  const defBefore = await cfg(dAdmin);
+  const own = { ensemble_threshold: 0.002, threshold_costs: { alert: 1, missed: 500 } };
+  r = await call(aAdmin, "/admin/threshold", { method: "PATCH", json: own });
+  ok("Acme's admin sets Acme's threshold by cost", r.status === 200 && r.body.own_threshold === true && r.body.ensemble_threshold === 0.002 && r.body.threshold_costs?.missed === 500, r.body.error || "");
+  const defAfter = await cfg(dAdmin);
+  ok("Default's threshold and costs stay as they were", defAfter.own_threshold === false && defAfter.ensemble_threshold === defBefore.ensemble_threshold && !JSON.stringify(defAfter.threshold_costs || {}).includes("500"));
+  r = { body: await cfg(boss) };
+  ok("…and so does the platform's", r.body.threshold_scope === "platform" && r.body.ensemble_threshold === defBefore.platform_threshold);
+  r = { body: await cfg(boss, as(acmeId)) };
+  ok("the superadmin sees Acme's threshold while viewing Acme", r.body.ensemble_threshold === 0.002 && r.body.threshold_updated_by === acmeAdminEmail);
+  for (const [who, t, opt] of [["auditor", aAuditor, {}], ["analyst", aAnalyst, {}], ["viewing superadmin", boss, as(acmeId)]]) {
+    const x = await fetch(`${API}/admin/threshold`, { method: "PATCH", headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json", ...(opt.headers || {}) }, body: JSON.stringify(own) });
+    ok(`the ${who} cannot change it (403)`, x.status === 403, `got ${x.status}`);
+  }
+  for (const badChange of [{}, { ensemble_threshold: 0 }, { ensemble_threshold: 1.2 }, { ensemble_threshold: "0.2" }, { ensemble_threshold: 0.2, threshold_costs: { alert: 0, missed: 5 } }]) {
+    r = await call(aAdmin, "/admin/threshold", { method: "PATCH", json: badChange });
+    ok(`refused: ${JSON.stringify(badChange)} (400)`, r.status === 400);
+  }
+  const [ua, ud] = [await upload(aAuditor, csv), await upload(dAuditor, csv)]; // the same file in both organizations
+  const [ja, jd] = await Promise.all([waitJob(aAuditor, ua.body.jobId), waitJob(dAuditor, ud.body.jobId)]);
+  acmeAnalyses += 1;
+  ok("the same file is flagged by each organization's own threshold", ja?.status === "completed" && jd?.status === "completed" && ja.threshold === 0.002 && jd.threshold === defBefore.ensemble_threshold && ja.flaggedCount > jd.flaggedCount, `acme ${ja?.flaggedCount} at ${ja?.threshold}, default ${jd?.flaggedCount} at ${jd?.threshold} ${ja?.errorMessage || ""}`);
+  ok("…with the same risk scores", ja?.averageRiskScore === jd?.averageRiskScore);
+  ok("an earlier analysis keeps its own result", (await call(aAuditor, `/upload/jobs/${acmeJobId}`)).body.flaggedCount === acmeJob.flaggedCount);
+  r = await call(aAnalyst, "/dashboard/performance");
+  ok("Acme's dashboard shows Acme's threshold", r.body.ensembleThreshold === 0.002 && r.body.platformThreshold === defBefore.platform_threshold);
+  r = await call(boss, `/platform/organizations/${acmeId}/activity`);
+  ok("the change is in Acme's activity", r.body.actions.some((a) => a.action === "threshold_changed" && a.email === acmeAdminEmail && a.threshold === 0.002));
+  r = await call(aAdmin, "/admin/threshold", { method: "PATCH", json: { use_platform: true } });
+  ok("Acme goes back to the platform's threshold", r.status === 200 && r.body.own_threshold === false && r.body.ensemble_threshold === defBefore.platform_threshold);
+
   // ── an organization always keeps an admin
   r = await call(aAdmin, "/auth/me");
   const acmeAdminId = r.body.id;

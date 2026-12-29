@@ -25,6 +25,7 @@ const JobSchema = new mongoose.Schema(
     processingTimeMs: { type: Number, default: 0 },
     errorMessage: { type: String },
     saveWarning: { type: String }, // set if Transaction.insertMany partially/fully failed after a successful AI analysis — see upload.controller.js
+    threshold: { type: Number }, // alert threshold (0-1) this file was scored with; unset on older jobs
     usedGnn: { type: Boolean, default: false }, // true if the GNN also scored this job
     drift: { type: mongoose.Schema.Types.Mixed }, // how much the file differs from the training data (services/drift.service.js)
     // Small pre-computed roll-up (risk levels, typologies, score histogram, top alerts) written when the job finishes,

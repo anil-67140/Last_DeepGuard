@@ -212,7 +212,7 @@ Reports → **PDF report** (auditor/admin). Sections:
 7. **Top flagged transactions**, **connected accounts** and two-way flows, **how to read this report** (risk bands with the real threshold).
 8. **Evidence integrity** — SHA-256 hash + server HMAC signature, checkable with `GET /api/reports/verify/:jobId` (FR-11).
 
-The threshold is printed only if it still matches the job's results (an admin may have changed it since).
+The threshold printed is the one the file was analysed with; for older jobs without it, only if it still matches their results.
 
 ---
 
@@ -323,6 +323,7 @@ Mapped against the 20 functional requirements of Activity #3.
 | Export raw data (CSV / JSON), incl. money-trail CSV         |  ✅   |   ✅    |   ❌    |
 | See every file of the organization (an auditor sees only their own uploads) |  ✅   |   ❌    |   ✅    |
 | Admin panel: the organization's users & roles, logs, audit, queue |  ✅  |   ❌    |   ❌    |
+| Set the organization's own alert threshold and costs        |  ✅   |   ❌    |   ❌    |
 | View the AI model settings                                  |  ✅   |   ❌    |   ❌    |
 
 **Organizations.** Every role above applies inside one organization, and every analysis, transaction, case, report and
@@ -339,7 +340,9 @@ until an admin adds them. `tests/e2e/orgs.js` checks the isolation. Upload, repo
 The backend enforces this table on every route; the frontend copy (`frontend/src/utils/permissions.js`) only hides buttons.
 
 **Threshold by cost.** Admin panel → AI Models: enter what checking one alert costs and what a missed fraud costs. The page
-suggests the threshold with the lowest total cost, using the saved test-period results; a superadmin applies it.
+suggests the threshold with the lowest total cost, using the saved test-period results. Each organization's admin sets
+their own threshold and costs (`services/orgThreshold.service.js`); it applies to files that organization analyses from
+then on and is stored with each analysis. Organizations without their own use the platform default, set by a superadmin.
 
 **Drift warning.** Every uploaded file is compared with the training data (amounts, payment methods, currencies, time of
 day; `ai-engine/drift.py`). If it differs strongly, the analysis page, the upload list and the PDF report say that the

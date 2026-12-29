@@ -168,7 +168,9 @@ Recommendation: ${summary.recommendation}`;
 }
 
 /** Alert threshold (0-100) the job was scored with, or null if it can't be stated reliably. */
-async function getThresholdPct(jobId, evidence) {
+async function getThresholdPct(jobId, evidence, used) {
+  if (Number.isFinite(used)) return used * 100; // recorded with the job
+  // older jobs did not record it
   try {
     const info = await engineGet("/models/info", { timeoutMs: 4000 });
     const thr = Number(info?.metadata?.ensemble_threshold);
@@ -722,7 +724,7 @@ const generateReport = async (req, res) => {
       loadReportData(jobId),
       loadFlagEvidence(Transaction, jobId),
     ]);
-    const thresholdPct = await getThresholdPct(jobId, evidence);
+    const thresholdPct = await getThresholdPct(jobId, evidence, job.threshold);
 
     // "Why flagged" — job-level findings + per-transaction case notes (rule-based, always present)
     const summary = summarizeJob(

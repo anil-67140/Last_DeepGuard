@@ -388,6 +388,7 @@ class BatchAnalysisRequest(BaseModel):
     transactions: List[Transaction]
     job_id: Optional[str] = None
     use_gnn: bool = False
+    threshold: Optional[float] = Field(None, gt=0.0, le=1.0)     # the organization's own alert threshold; None = the default
 
 
 class SingleTransactionRequest(BaseModel):
@@ -563,7 +564,7 @@ def get_fraud_category(risk_score: float, payment_format: str, amount_diff: floa
 # Core analysis
 # ─────────────────────────────────────────────
 def analyze_transactions(transactions: List[Transaction], use_gnn: bool = False, job_id: Optional[str] = None,
-                         always_shap: bool = False, gnn_only: bool = False) -> Dict[str, Any]:
+                         always_shap: bool = False, gnn_only: bool = False, threshold: Optional[float] = None) -> Dict[str, Any]:
     start = time.time()
     n_req = len(transactions)
     r = registry
@@ -634,7 +635,7 @@ def analyze_transactions(transactions: List[Transaction], use_gnn: bool = False,
         num = num + w["gnn"] * gnn_s
         den += w["gnn"]
     combined = num / den if den > 0 else xs
-    thr = r.ensemble_threshold
+    thr = threshold if threshold is not None else r.ensemble_threshold
 
     # ── SHAP only for rows that matter (or all, for single analysis) ──
     t_shap = time.time()
@@ -694,7 +695,7 @@ def analyze_transactions(transactions: List[Transaction], use_gnn: bool = False,
     if n_req >= 1000:
         logger.info(f"⏱️  {n_req} rows: total {(time.time() - start):.1f}s | SHAP {shap_ms / 1000:.1f}s for "
                     f"{sum(1 for x in shap_rows if x)} rows" + (f" ({shap_skipped} lower-risk rows over the SHAP budget)" if shap_skipped else ""))
-    return {"results": results, "history_rows": int(history_rows), "gnn_scores": gnn_s}
+    return {"results": results, "history_rows": int(history_rows), "gnn_scores": gnn_s, "threshold": float(thr)}
 
 
 # ─────────────────────────────────────────────
@@ -728,7 +729,8 @@ def analyze_batch(request: BatchAnalysisRequest):
     start = time.time()
     logger.info(f"📥 Batch analysis: {len(request.transactions)} transactions | Job: {request.job_id}")
     try:
-        out = analyze_transactions(request.transactions, use_gnn=request.use_gnn, job_id=request.job_id)
+        out = analyze_transactions(request.transactions, use_gnn=request.use_gnn, job_id=request.job_id,
+                                   threshold=request.threshold)
     except Exception as e:
         logger.exception("Analysis failed")
         raise HTTPException(status_code=500, detail=str(e))
@@ -748,6 +750,7 @@ def analyze_batch(request: BatchAnalysisRequest):
             "flagging_rate_pct": round(flagged_n / max(len(results), 1) * 100, 2),
             "processing_time_ms": round((time.time() - start) * 1000, 2),
             "history_rows_used": out["history_rows"],
+            "threshold": out["threshold"],        # the one these rows were flagged with
             "demo_mode": registry.is_demo_mode(),
         },
         "results": results,

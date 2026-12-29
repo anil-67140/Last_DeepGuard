@@ -20,6 +20,7 @@ const RULES = {
   "PATCH /api/admin/users/:userId/role": "user_role_changed",
   "DELETE /api/admin/users/:userId": "user_deleted",
   "PATCH /api/admin/model-config": "model_config_changed",
+  "PATCH /api/admin/threshold": "threshold_changed",
   "POST /api/admin/backups/run": "backup_created",
   "POST /api/admin/backups/:name/restore": "backup_restored",
   "DELETE /api/admin/backups/:name": "backup_deleted",

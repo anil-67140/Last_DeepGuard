@@ -33,6 +33,7 @@ const INSERT_CHUNK = parseInt(process.env.INSERT_CHUNK || "10000", 10);
 // Who may see which job: only the caller's organization; inside it admins and analysts all, auditors only their own.
 const { jobFilter } = require("../services/jobScope");
 const { withUploaders } = require("../services/uploaders");
+const { getOwnThreshold } = require("../services/orgThreshold.service");
 const { addProfile, checkDrift } = require("../services/drift.service");
 
 // Dedicated axios client for the AI Engine with HTTP keep-alive DISABLED.
@@ -280,11 +281,12 @@ function parseXLSX(filePath) {
  * `useGnn` asks the engine to also score with the GNN (silently ignored by
  * the engine if the GNN isn't installed/loaded — see GET /models/gnn/status).
  */
-async function sendToAIEngine(transactions, jobId, useGnn = false) {
+async function sendToAIEngine(transactions, jobId, useGnn = false, threshold = null) {
   const response = await aiClient.post("/analyze/batch", {
     transactions,
     job_id: jobId,
     use_gnn: !!useGnn,
+    ...(threshold != null ? { threshold } : {}), // otherwise the engine's own setting
   });
   return response.data;
 }
@@ -578,12 +580,22 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
     const summaryAcc = createAccumulator();
     let profile = null; // what the file looks like, for the drift check
     const tag = String(jobId).slice(0, 8);
+    // The organization's own threshold, or null for the platform's. After the first batch the one that was used stays
+    // fixed, so a change made meanwhile cannot split one file between two thresholds.
+    const own = (await getOwnThreshold((await Job.findOne({ jobId }, { orgId: 1 }).lean())?.orgId))?.value ?? null;
+    let threshold = own;
 
     for (let i = 0; i < totalBatches; i++) {
       const batch = transactions.slice(i * BATCH_SIZE, (i + 1) * BATCH_SIZE);
 
       const tEngine = Date.now();
-      const response = await sendToAIEngine(batch, jobId, useGnn);
+      const response = await sendToAIEngine(batch, jobId, useGnn, threshold);
+      const usedThreshold = response.summary?.threshold;
+      if (threshold != null && usedThreshold !== threshold)
+        throw new Error(
+          "The AI engine did not apply your organization's alert threshold. Restart the AI engine (it runs an older version) and upload the file again.",
+        );
+      threshold = usedThreshold ?? null;
       const engineBatchMs = Date.now() - tEngine;
       engineMs += engineBatchMs;
       const results = response.results || [];
@@ -696,6 +708,7 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
         averageRiskScore: Math.round(avgRisk * 10) / 10,
         processingTimeMs: processingTime,
         usedGnn,
+        ...(threshold != null ? { threshold } : {}),
         drift,
         summary: finalizeSummary(summaryAcc, jobId), // lets the dashboard skip scanning transactions
         timings,

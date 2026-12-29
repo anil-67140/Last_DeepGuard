@@ -13,6 +13,7 @@ import {
 } from "../components/ui";
 import toast from "react-hot-toast";
 import CostThreshold from "../components/CostThreshold";
+import { scoreText } from "../utils/costThreshold";
 import {
   Users,
   Database,
@@ -596,7 +597,9 @@ function UsersTab() {
 // FR-14: Manage AI Models
 // ─────────────────────────────────────────────
 function ModelsTab() {
-  const canEdit = useCan("admin:modelsEdit"); // the model is shared by every organization
+  const viewing = useSelector((s) => s.auth.viewing);
+  const canEditModel = useCan("admin:modelsEdit") && !viewing; // the model is shared by every organization
+  const canEditOwn = useCan("org:threshold"); // …the threshold is each organization's own
   const [config, setConfig] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -629,19 +632,23 @@ function ModelsTab() {
       .finally(() => setGnnLoading(false));
   }, []);
 
+  const forOrg = config?.threshold_scope === "organization";
+  const canEditThreshold = forOrg ? canEditOwn : canEditModel;
   const weightSum = Object.values(weights).reduce(
     (a, b) => a + Number(b || 0),
     0,
   );
 
   // costs: the two amounts it was chosen with, when it comes from "Threshold by cost"
-  const saveThreshold = async (value, costs) => {
+  const saveThreshold = (value, costs) =>
+    applyThreshold({
+      ensemble_threshold: value,
+      ...(costs ? { threshold_costs: costs } : {}),
+    });
+  const applyThreshold = async (change) => {
     setSaving(true);
     try {
-      const res = await adminAPI.updateModelConfig({
-        ensemble_threshold: value,
-        ...(costs ? { threshold_costs: costs } : {}),
-      });
+      const res = await (forOrg ? adminAPI.updateOrgThreshold : adminAPI.updateModelConfig)(change);
       setConfig((c) => ({ ...c, ...res.data }));
       setThreshold(res.data.ensemble_threshold);
       toast.success("Threshold updated");
@@ -664,7 +671,8 @@ function ModelsTab() {
       const res = await adminAPI.updateModelConfig({
         ensemble_weights: weights,
       });
-      setConfig((c) => ({ ...c, ...res.data }));
+      // only the weights: the answer's threshold is the platform's, not this organization's
+      setConfig((c) => ({ ...c, ensemble_weights: res.data.ensemble_weights }));
       toast.success("Ensemble weights updated");
     } catch (err) {
       toast.error("Failed: " + err.message);
@@ -714,22 +722,37 @@ function ModelsTab() {
 
   return (
     <div className="space-y-6">
-      {!canEdit && (
-        <Notice tone="info">
-          The AI model is shared by every organization on this platform, so its settings are read-only here. The platform
-          administrator (superadmin) can change them.
-        </Notice>
-      )}
+      <Notice
+        tone="info"
+        action={
+          forOrg && config.own_threshold && canEditOwn ? (
+            <button
+              type="button"
+              className="btn-secondary text-xs whitespace-nowrap"
+              disabled={saving}
+              onClick={() => applyThreshold({ use_platform: true })}
+            >
+              Use platform default
+            </button>
+          ) : null
+        }
+      >
+        {!forOrg
+          ? "This is the platform's default threshold. It applies to organizations that have not set their own."
+          : config.own_threshold
+            ? `This organization uses its own threshold${config.threshold_updated_by ? `, set by ${config.threshold_updated_by}` : ""}. The platform default is ${scoreText(config.platform_threshold * 100)} / 100.`
+            : "This organization uses the platform's default threshold until its admin sets its own."}
+      </Notice>
       {config && (
         <CostThreshold
           key={JSON.stringify(config.threshold_costs)}
           config={config}
-          canEdit={canEdit}
+          canEdit={canEditThreshold}
           saving={saving}
           onApply={saveThreshold}
         />
       )}
-      <fieldset disabled={!canEdit} className="space-y-6 min-w-0 disabled:opacity-90">
+      <fieldset disabled={!canEditThreshold} className="min-w-0 disabled:opacity-90">
       <div className="card-glass">
         <h3 className="text-sm font-semibold text-white mb-1">
           Set the threshold by hand
@@ -770,11 +793,18 @@ function ModelsTab() {
           </button>
         </div>
       </div>
+      </fieldset>
 
+      <fieldset disabled={!canEditModel} className="space-y-6 min-w-0 disabled:opacity-90">
       <div className="card-glass">
         <h3 className="text-sm font-semibold text-white mb-1">
           Ensemble Weights
         </h3>
+        {!canEditModel && (
+          <p className="text-xs text-slate-400 mb-2">
+            Read-only here: the AI model is shared by every organization, so only the superadmin changes its weights.
+          </p>
+        )}
         <p className="text-xs text-slate-400 mb-4">
           How much each model contributes to the final risk score. Must sum to
           1.0. The default is 100% XGBoost (the Autoencoder is already an input

@@ -119,7 +119,7 @@ export default function AnalysisPage() {
   const [selectedTx, setSelectedTx] = useState(null);
   const [showTime, setShowTime] = useState(false); // "where did the time go" panel
   const [generatingReport, setGeneratingReport] = useState(false);
-  const [threshold, setThreshold] = useState(null); // alert threshold (0-1) from the AI engine — for the gauge marker
+  const [threshold, setThreshold] = useState(null); // alert threshold (0-1) of jobs that did not record their own — for the gauge marker
 
   const LIMIT = 50;
 
@@ -134,7 +134,7 @@ export default function AnalysisPage() {
   useEffect(() => {
     dashboardAPI
       .getPerformance()
-      .then((r) => setThreshold(r.data?.ensembleThreshold ?? null))
+      .then((r) => setThreshold(r.data?.platformThreshold ?? null))
       .catch(() => {});
   }, []);
   useEffect(() => {
@@ -779,7 +779,7 @@ export default function AnalysisPage() {
       {selectedTx && (
         <TxExplainPanel
           tx={selectedTx}
-          threshold={threshold}
+          threshold={job?.threshold ?? threshold}
           onClose={() => setSelectedTx(null)}
           onTrace={() =>
             navigate(`/graph/${selectedTx.transactionId}?jobId=${jobId}`)

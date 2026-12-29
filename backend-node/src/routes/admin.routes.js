@@ -19,6 +19,7 @@ const AI_ENGINE_URL = process.env.AI_ENGINE_URL || "http://127.0.0.1:8000";
 
 const orgs = require("../services/org.service");
 const { requirePermission } = require("../config/permissions");
+const { getOwnThreshold, setOwnThreshold, withOwnThreshold } = require("../services/orgThreshold.service");
 const sendErr = (res, err) => res.status(err.status || 500).json({ error: err.message, code: err.code });
 
 // Everything under /api/admin is about the admin's OWN organization (users, jobs, logs, audit trail, queue), except
@@ -181,12 +182,27 @@ router.get("/model-config", authenticate, requirePermission("admin:models"), asy
     const { data } = await axios.get(`${AI_ENGINE_URL}/models/config`, {
       timeout: 10000,
     });
-    res.json(data);
+    // members (and a superadmin viewing an organization) see that organization's threshold, a superadmin the platform's
+    if (req.orgId) return res.json(withOwnThreshold(data, await getOwnThreshold(req.orgId)));
+    res.json({ ...data, threshold_scope: "platform" });
   } catch (err) {
     res.status(502).json({ error: "AI Engine unreachable: " + err.message });
   }
 });
 
+// The organization's own threshold: { ensemble_threshold, threshold_costs? } or { use_platform: true }
+router.patch("/threshold", authenticate, requirePermission("org:threshold"), async (req, res) => {
+  try {
+    const own = await setOwnThreshold(req.orgId, req.body, req.user?.email);
+    const { data } = await axios.get(`${AI_ENGINE_URL}/models/config`, { timeout: 10000 });
+    res.json(withOwnThreshold(data, own));
+  } catch (err) {
+    if (err.status && !err.isAxiosError) return sendErr(res, err);
+    res.status(502).json({ error: "Saved, but the AI Engine is unreachable: " + err.message });
+  }
+});
+
+// Shared by the platform: the model weights, and the threshold of organizations that have not set their own
 router.patch("/model-config", authenticate, requirePermission("admin:modelsEdit"), async (req, res) => {
   try {
     const { data } = await axios.patch(
