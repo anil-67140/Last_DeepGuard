@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { supabase, fetchAccess } from "../utils/api";
 import { setUser } from "../store";
 import toast from "react-hot-toast";
-import { Eye, EyeOff, Loader2, MailCheck } from "lucide-react";
+import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { BrandMark, IconLock, IconSun, IconMoon } from "../components/icons";
 import { useTheme } from "../utils/theme";
 import { prefetchRoute } from "./lazy";
@@ -14,9 +14,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [isRegister, setIsRegister] = useState(false);
   const [capsOn, setCapsOn] = useState(false);
-  const [confirmEmail, setConfirmEmail] = useState(null); // set after sign-up -> shows the "check your email" screen
   const authUser = useSelector((s) => s.auth.user);
   const [theme, , setThemePref] = useTheme();
   const dispatch = useDispatch();
@@ -37,43 +35,17 @@ export default function LoginPage() {
     e.preventDefault();
     if (!email || !password)
       return toast.error("Please enter your email and password");
-    if (isRegister && password.length < 6)
-      return toast.error("Password must be at least 6 characters");
     setLoading(true);
     try {
-      if (isRegister) {
-        // No role is sent: new accounts belong to no organization until an admin adds them. The database trigger creates the
-        // row in the `profiles` table; admins are promoted only by an existing admin.
-        const { data, error } = await supabase.auth.signUp({
-          email,
-          password,
-          // Where the link in the confirmation email sends the user back to (must be allowed in
-          // Supabase -> Authentication -> URL Configuration -> Redirect URLs).
-          options: { emailRedirectTo: `${window.location.origin}/login` },
-        });
-        if (error) throw error;
-        if (data.user && data.user.identities?.length === 0) {
-          throw new Error("This email is already registered");
-        }
-        if (data.session) {
-          // Email confirmation is switched OFF in Supabase: the user is already signed in.
-          toast.success("Account created. Ask your organization's admin to add this email — until then it sees no data.");
-        } else {
-          setConfirmEmail(email); // show the "check your email" screen
-          setPassword("");
-          setIsRegister(false);
-        }
-      } else {
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email,
-          password,
-        });
-        if (error) throw error;
-        const access = await fetchAccess(data.session.access_token);
-        dispatch(setUser({ user: data.user, session: data.session, access }));
-        toast.success("Welcome back!");
-        navigate("/dashboard");
-      }
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+      if (error) throw error;
+      const access = await fetchAccess(data.session.access_token);
+      dispatch(setUser({ user: data.user, session: data.session, access }));
+      toast.success("Welcome back!");
+      navigate("/dashboard");
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -147,20 +119,11 @@ export default function LoginPage() {
 
         <div className="flex-1 flex items-center">
           <div className="w-full max-w-[380px] mx-auto lg:mx-0 py-12">
-            {confirmEmail ? (
-              <ConfirmEmail
-                email={confirmEmail}
-                onBack={() => setConfirmEmail(null)}
-              />
-            ) : (
-            <>
             <h1 className="font-serif font-semibold text-[34px] leading-tight text-white">
-              {isRegister ? "Create an account" : "Sign in"}
+              Sign in
             </h1>
             <p className="text-[15px] text-slate-400 mt-2 mb-8">
-              {isRegister
-                ? "After you confirm your email, your organization's admin adds you. Until then you see no data."
-                : "Sign in to review alerts, trace accounts and issue forensic reports."}
+              Sign in to review alerts, trace accounts and issue forensic reports.
             </p>
 
             <form onSubmit={handleSubmit} className="space-y-5" noValidate>
@@ -187,17 +150,11 @@ export default function LoginPage() {
                   <input
                     id="password"
                     type={showPass ? "text" : "password"}
-                    autoComplete={
-                      isRegister ? "new-password" : "current-password"
-                    }
+                    autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     onKeyUp={(e) => setCapsOn(e.getModifierState?.("CapsLock"))}
-                    placeholder={
-                      isRegister
-                        ? "At least 6 characters"
-                        : "Enter your password"
-                    }
+                    placeholder="Enter your password"
                     className="input w-full h-11 pr-11 !text-[15px]"
                   />
                   <button
@@ -226,28 +183,9 @@ export default function LoginPage() {
                 className="btn-primary w-full h-11 !text-[15px]"
               >
                 {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                {loading
-                  ? isRegister
-                    ? "Creating account…"
-                    : "Signing in…"
-                  : isRegister
-                    ? "Create account"
-                    : "Sign in"}
+                {loading ? "Signing in…" : "Sign in"}
               </button>
             </form>
-
-            <p className="mt-6 text-sm text-slate-400">
-              {isRegister
-                ? "Already have an account? "
-                : "Don't have an account? "}
-              <button
-                type="button"
-                onClick={() => setIsRegister(!isRegister)}
-                className="font-semibold text-white underline underline-offset-4 decoration-slate-500 hover:decoration-current"
-              >
-                {isRegister ? "Sign in" : "Register"}
-              </button>
-            </p>
 
             {/* Demo Buttons (only when VITE_ENABLE_DEMO=true) */}
             {DEMO_ENABLED && (
@@ -272,8 +210,6 @@ export default function LoginPage() {
                   ))}
                 </div>
               </div>
-            )}
-            </>
             )}
           </div>
         </div>
@@ -322,84 +258,6 @@ export default function LoginPage() {
           </p>
         </div>
       </div>
-    </div>
-  );
-}
-
-const RESEND_WAIT = 60; // seconds; Supabase refuses faster repeats
-
-/** After sign-up: what to do next, with a way to get the email again or fix a typo. */
-function ConfirmEmail({ email, onBack }) {
-  const [wait, setWait] = useState(RESEND_WAIT);
-  const [sending, setSending] = useState(false);
-  useEffect(() => {
-    if (wait <= 0) return;
-    const t = setTimeout(() => setWait((s) => s - 1), 1000);
-    return () => clearTimeout(t);
-  }, [wait]);
-
-  const resend = async () => {
-    setSending(true);
-    try {
-      const { error } = await supabase.auth.resend({
-        type: "signup",
-        email,
-        options: { emailRedirectTo: `${window.location.origin}/login` },
-      });
-      if (error) throw error;
-      toast.success("Confirmation email sent again");
-      setWait(RESEND_WAIT);
-    } catch (err) {
-      toast.error(err.message);
-    } finally {
-      setSending(false);
-    }
-  };
-
-  return (
-    <div role="status">
-      <span className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 mb-5">
-        <MailCheck className="w-6 h-6" />
-      </span>
-      <h1 className="font-serif font-semibold text-[34px] leading-tight text-white">
-        Check your email
-      </h1>
-      <p className="text-[15px] text-slate-400 mt-2">
-        We sent a confirmation link to
-      </p>
-      <p className="text-[15px] font-semibold text-white break-all">{email}</p>
-
-      <ol className="mt-6 space-y-3 text-sm text-slate-300">
-        {[
-          "Open the email from DeepGuard. If it isn’t in your inbox, look in Spam or Promotions.",
-          "Press “Confirm my email”.",
-          "Come back here and sign in.",
-        ].map((step, i) => (
-          <li key={step} className="flex gap-3">
-            <span className="w-6 h-6 rounded-full border border-slate-600 text-xs font-semibold text-slate-300 flex items-center justify-center flex-shrink-0">
-              {i + 1}
-            </span>
-            <span className="pt-0.5">{step}</span>
-          </li>
-        ))}
-      </ol>
-
-      <button
-        type="button"
-        onClick={onBack}
-        className="btn-primary w-full h-11 !text-[15px] mt-7"
-      >
-        Go to sign in
-      </button>
-      <button
-        type="button"
-        onClick={resend}
-        disabled={sending || wait > 0}
-        className="btn-secondary w-full h-11 mt-3"
-      >
-        {sending && <Loader2 className="w-4 h-4 animate-spin" />}
-        {wait > 0 ? `Resend email in ${wait}s` : "Resend email"}
-      </button>
     </div>
   );
 }

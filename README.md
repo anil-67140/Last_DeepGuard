@@ -335,7 +335,7 @@ settings and runs backups. **View work** on the Organizations page shows one org
 and what each of them did (`services/orgActivity.service.js`); from there the superadmin can open that organization's
 dashboard, analyses and cases read-only, and download the PDF reports (an existing evidence seal is never replaced). Only one organization is open at a time, so data is never mixed, and each visit
 is written to the platform audit trail (`org_viewed`). Existing data and accounts
-are moved into a *Default organization* on the first start. New sign-ups belong to no organization and see nothing
+are moved into a *Default organization* on the first start. The login page has no Register option: admins create accounts for their members. An account without an organization sees nothing
 until an admin adds them. `tests/e2e/orgs.js` checks the isolation. Upload, report generation, exports and every admin action are written to the audit log (`GET /api/admin/audit`, admin only — there is no Audit tab in the UI yet).
 The backend enforces this table on every route; the frontend copy (`frontend/src/utils/permissions.js`) only hides buttons.
 
