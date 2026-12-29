@@ -93,6 +93,9 @@ jobs:
       - name: Organization isolation test
         run: node tests/e2e/orgs.js
 
+      - name: Alert triage test
+        run: node tests/e2e/triage.js
+
       - name: Service logs
         if: always()
         run: |

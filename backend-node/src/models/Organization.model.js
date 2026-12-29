@@ -13,6 +13,9 @@ const OrganizationSchema = new mongoose.Schema(
     isDefault: { type: Boolean, default: false }, // the organization that took over the data from before organizations existed
     createdBy: { id: String, email: String },
     legacyMigratedAt: { type: Date }, // set once the users that existed before organizations were moved in
+    // alert-triage settings of this organization (team capacity, escalation cut-off, AML rule parameters);
+    // missing keys fall back to config/triage.js DEFAULTS
+    triage: { type: mongoose.Schema.Types.Mixed },
   },
   { timestamps: true, versionKey: false },
 );

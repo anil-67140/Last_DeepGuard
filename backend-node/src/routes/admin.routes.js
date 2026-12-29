@@ -186,19 +186,50 @@ router.get("/model-config", authenticate, requirePermission("admin:models"), asy
   }
 });
 
+// Model-risk governance: the threshold and weights decide what every organization is shown, so a change needs a
+// written reason. Reason, old and new values go to the audit log; GET /model-config/history lists them.
 router.patch("/model-config", authenticate, requirePermission("admin:modelsEdit"), async (req, res) => {
   try {
+    const { reason, ...change } = req.body || {};
+    if (typeof reason !== "string" || reason.trim().length < 10)
+      return res.status(400).json({ error: "Write why the model settings change (at least 10 characters) — it is kept in the change history" });
+    const before = await axios.get(`${AI_ENGINE_URL}/models/config`, { timeout: 10000 }).then((r) => r.data).catch(() => null);
     const { data } = await axios.patch(
       `${AI_ENGINE_URL}/models/config`,
-      req.body,
+      change,
       { timeout: 10000 },
     );
+    res.locals.auditDetails = {
+      reason: reason.trim().slice(0, 1000),
+      before: before && { ensemble_threshold: before.ensemble_threshold, ensemble_weights: before.ensemble_weights },
+      after: { ensemble_threshold: data.ensemble_threshold, ensemble_weights: data.ensemble_weights },
+    };
     res.json(data);
   } catch (err) {
     const status = err.response?.status || 502;
     res
       .status(status)
       .json({ error: err.response?.data?.detail || err.message });
+  }
+});
+
+router.get("/model-config/history", authenticate, requirePermission("admin:models"), async (req, res) => {
+  try {
+    const rows = await AuditLog.find({ action: "model_config_changed", statusCode: { $lt: 400 } })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean();
+    res.json(
+      rows.map((r) => ({
+        at: r.createdAt,
+        by: r.email,
+        reason: r.details?.change?.reason || r.details?.body?.reason || null,
+        before: r.details?.change?.before || null,
+        after: r.details?.change?.after || null,
+      })),
+    );
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

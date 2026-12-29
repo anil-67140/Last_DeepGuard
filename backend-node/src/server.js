@@ -142,6 +142,7 @@ app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/cases", require("./routes/case.routes"));
 app.use("/api/accounts", require("./routes/account.routes"));
 app.use("/api/platform", require("./routes/platform.routes"));
+app.use("/api/triage", require("./routes/triage.routes"));
 
 // ── Health Check ──
 app.get("/api/health", (req, res) => {
@@ -157,7 +158,7 @@ app.use(errorHandler);
 
 // ── FR-20: Backup service, shared by admin.routes.js and the daily scheduler ──
 const backupService = createBackupService({
-  models: { jobs: Job, transactions: Transaction, auditLogs: AuditLog, cases: Case, organizations: Organization, memberships: Membership },
+  models: { jobs: Job, transactions: Transaction, auditLogs: AuditLog, cases: Case, organizations: Organization, memberships: Membership, suppressions: require("./models/Suppression.model") },
   dir: process.env.BACKUP_DIR || path.join(__dirname, "../backups"),
   retentionDays: parseInt(process.env.BACKUP_RETENTION_DAYS || "30", 10),
 });
@@ -172,6 +173,9 @@ async function startServer() {
 
     // Organizations: everything from before organizations existed goes to the "Default organization" (one-time)
     await migrateLegacyData().catch((e) => console.warn(`⚠️  Organization migration: ${e.message}`));
+    await require("./services/triage.service")
+      .backfillPriorities()
+      .catch((e) => console.warn(`⚠️  Triage priorities: ${e.message}`));
 
     // FR-18: queue must exist before the upload route can accept files
     await initUploadQueue(io);

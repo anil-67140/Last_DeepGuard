@@ -325,7 +325,14 @@ function peekRows(filePath, ext, maxRows = 5) {
 const yieldToEventLoop = () => new Promise((resolve) => setImmediate(resolve));
 
 /** Turn engine results [from, to) of a batch into Transaction documents. */
-function buildDocs(jobId, batch, results, from, to) {
+// Triage priority from the model alone, written with the row (AML rules refine it after the whole job is saved):
+// flagged → P1 (score ≥ escalateScore) or P2; Medium → P3 (monitor); everything else none.
+function modelPriority(result, escalateScore) {
+  if (result.is_fraud) return result.risk_score >= escalateScore ? 3 : 2;
+  return result.risk_level === "Medium" ? 1 : undefined;
+}
+
+function buildDocs(jobId, batch, results, from, to, escalateScore = 90) {
   const docs = new Array(to - from);
   for (let k = from; k < to; k++) {
     const result = results[k];
@@ -351,6 +358,7 @@ function buildDocs(jobId, batch, results, from, to) {
       autoencoderScore: result.autoencoder_score,
       gnnScore: result.gnn_score ?? null,
       fraudCategory: result.fraud_category,
+      ...(modelPriority(result, escalateScore) ? { priority: modelPriority(result, escalateScore) } : {}),
       shapValues: result.shap_values || {},
       shapSigned: result.shap_signed || {},
       graphLinks: tx.to_account ? [tx.to_account] : [],
@@ -365,7 +373,7 @@ function buildDocs(jobId, batch, results, from, to) {
  * lean:true = insert plain objects (no per-document Mongoose hydration); ordered:false so one bad document doesn't
  * block the rest. Written in INSERT_CHUNK pieces with a yield in between so HTTP / Socket.IO stay responsive.
  */
-async function saveBatch(jobId, batch, results) {
+async function saveBatch(jobId, batch, results, escalateScore) {
   let inserted = 0;
   let error = null;
   for (let from = 0; from < results.length; from += INSERT_CHUNK) {
@@ -375,6 +383,7 @@ async function saveBatch(jobId, batch, results) {
       results,
       from,
       Math.min(from + INSERT_CHUNK, results.length),
+      escalateScore,
     );
     try {
       const ins = await Transaction.insertMany(docs, {
@@ -519,6 +528,11 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
       throw new Error("The uploaded file is no longer on the server — please upload it again.");
     // A job that is processed again (Redis queue after a restart) must not end up with its rows twice.
     await Transaction.deleteMany({ jobId });
+    // the organization's triage settings (escalation cut-off and AML rules), read once for the whole job
+    const triageService = require("../services/triage.service");
+    const triageSettings = await triageService
+      .getSettings(((await Job.findOne({ jobId }, { orgId: 1 }).lean()) || {}).orgId)
+      .catch(() => require("../config/triage").resolve(null));
 
     await Job.findOneAndUpdate({ jobId }, { status: "parsing", progress: 8 });
     io?.to(`job_${jobId}`).emit("progress", {
@@ -595,7 +609,7 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
         dbWaitMs += waitedMs;
       }
       // Start saving THIS batch in the background and go straight on to the next engine call.
-      pendingSave = saveBatch(jobId, batch, results).then(
+      pendingSave = saveBatch(jobId, batch, results, triageSettings.escalateScore).then(
         ({ inserted, error }) => {
           insertedCount += inserted;
           firstInsertError = firstInsertError || error;
@@ -678,6 +692,22 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
         ` | ${totalBatches} batch(es) of ${BATCH_SIZE.toLocaleString()}`,
     );
 
+    // ── Alert triage: AML scenario rules + P1/P2/P3 priorities (services/triage.service.js) ──
+    // Runs on the saved rows inside MongoDB. A failure here never fails the analysis: the model's flags stand.
+    let triageResult = null;
+    try {
+      io?.to(`job_${jobId}`).emit("progress", { jobId, status: "analyzing", progress: 99, processed, total: processed, stage: "Applying AML rules and priorities" });
+      // fresh: the rows were just inserted with their model priority, so nothing needs clearing first
+      triageResult = await triageService.runTriage(jobId, triageSettings, { fresh: true });
+      console.log(
+        `🧭 Job ${tag}: triage P1 ${triageResult.p1} · P2 ${triageResult.p2} (${triageResult.ruleAlerts} raised by rules) · P3 ${triageResult.p3}` +
+          ` | rule hits ${JSON.stringify(triageResult.ruleHits)} | ${(triageResult.ms / 1000).toFixed(1)}s`,
+      );
+    } catch (e) {
+      console.warn(`⚠️  Job ${tag}: triage failed (${e.message}) — the model's alerts are kept as they are`);
+      await Job.updateOne({ jobId }, { $set: { triage: { error: e.message, at: new Date() } } }).catch(() => {});
+    }
+
     const finalJob = await Job.findOneAndUpdate(
       { jobId },
       {
@@ -711,6 +741,7 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
         clean: processed - flaggedCount,
         avgRisk: Math.round(avgRisk * 10) / 10,
         processingTimeMs: processingTime,
+        triage: triageResult,
         timings, // where the time went (parse / engine / database wait) — shown on the job card
         completedAt: finalJob?.completedAt,
       },

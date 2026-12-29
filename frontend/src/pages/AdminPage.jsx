@@ -28,7 +28,9 @@ import {
   Download,
   RotateCcw,
   Settings as SettingsIcon,
+  Filter,
 } from "lucide-react";
+import TriageTab from "./admin/TriageTab";
 import { formatDuration, getJobTiming } from "../utils/duration";
 import { breakdownText } from "../components/JobTime";
 import { formatDistanceToNow } from "date-fns";
@@ -38,6 +40,7 @@ import { formatDistanceToNow } from "date-fns";
 const TABS = [
   { id: "overview", label: "Overview", icon: LayoutGrid, permission: "admin:users" },
   { id: "users", label: "Users", icon: Users, permission: "admin:users" },
+  { id: "triage", label: "Alert triage", icon: Filter, permission: "triage:manage" },
   { id: "models", label: "AI Models", icon: Sliders, permission: "admin:models" },
   { id: "queue", label: "Queue", icon: ListOrdered, permission: "admin:queue" },
   { id: "backups", label: "Backups", icon: Database, permission: "admin:backups" },
@@ -126,11 +129,49 @@ export default function AdminPage() {
       <TabErrorBoundary resetKey={tab}>
         {tab === "overview" && <OverviewTab />}
         {tab === "users" && <UsersTab />}
+        {tab === "triage" && <TriageTab />}
         {tab === "models" && <ModelsTab />}
         {tab === "queue" && <QueueTab />}
         {tab === "backups" && <BackupsTab />}
         {tab === "logs" && <LogsTab />}
       </TabErrorBoundary>
+    </div>
+  );
+}
+
+/** Change history of the shared model settings (who, when, why, old → new). */
+function ModelHistory({ rows }) {
+  const fmt = (x) =>
+    x
+      ? `threshold ${Number(x.ensemble_threshold).toFixed(3)} · ${Object.entries(x.ensemble_weights || {})
+          .filter(([, w]) => Number(w) > 0)
+          .map(([k, w]) => `${k} ${Number(w).toFixed(2)}`)
+          .join(", ")}`
+      : "—";
+  return (
+    <div className="card-glass">
+      <h3 className="text-sm font-semibold text-white mb-1">Change history</h3>
+      <p className="text-xs text-slate-400 mb-4">Every change of the threshold or weights, newest first.</p>
+      {rows === null ? (
+        <SkeletonLine w="w-2/3" />
+      ) : rows.length === 0 ? (
+        <p className="text-xs text-slate-500">No change recorded yet: the model runs with the validated settings.</p>
+      ) : (
+        <ul className="space-y-3">
+          {rows.map((r, i) => (
+            <li key={i} className="text-xs border-l-2 border-slate-700 pl-3">
+              <p className="text-slate-300">
+                <span className="font-medium text-slate-100">{r.by || "unknown"}</span> ·{" "}
+                {r.at ? formatDistanceToNow(new Date(r.at), { addSuffix: true }) : ""}
+              </p>
+              <p className="text-slate-400 mt-0.5">{r.reason || <em>no reason recorded (change made before reasons were required)</em>}</p>
+              <p className="text-slate-500 mt-0.5 font-mono text-[11px]">
+                {fmt(r.before)} → {fmt(r.after)}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -595,6 +636,23 @@ function ModelsTab() {
   });
   const [gnnStatus, setGnnStatus] = useState(null);
   const [gnnLoading, setGnnLoading] = useState(true);
+  // governance: every change of the shared model settings needs a written reason and is kept in a history
+  const [reason, setReason] = useState("");
+  const [history, setHistory] = useState(null);
+  const loadHistory = () =>
+    adminAPI
+      .getModelHistory()
+      .then((r) => setHistory(r.data))
+      .catch(() => setHistory([]));
+  useEffect(() => {
+    loadHistory();
+  }, []);
+  const needReason = () => {
+    if (reason.trim().length >= 10) return false;
+    toast.error("Write why you change the model settings (at least 10 characters) before saving");
+    document.getElementById("model-change-reason")?.focus();
+    return true;
+  };
 
   useEffect(() => {
     adminAPI
@@ -621,12 +679,15 @@ function ModelsTab() {
   );
 
   const handleSaveThreshold = async () => {
+    if (needReason()) return;
     setSaving(true);
     try {
       const res = await adminAPI.updateModelConfig({
         ensemble_threshold: parseFloat(threshold),
-      });
+      }, reason.trim());
       setConfig((c) => ({ ...c, ...res.data }));
+      setReason("");
+      loadHistory();
       toast.success("Threshold updated");
     } catch (err) {
       toast.error("Failed: " + err.message);
@@ -642,12 +703,15 @@ function ModelsTab() {
       );
       return;
     }
+    if (needReason()) return;
     setSaving(true);
     try {
       const res = await adminAPI.updateModelConfig({
         ensemble_weights: weights,
-      });
+      }, reason.trim());
       setConfig((c) => ({ ...c, ...res.data }));
+      setReason("");
+      loadHistory();
       toast.success("Ensemble weights updated");
     } catch (err) {
       toast.error("Failed: " + err.message);
@@ -704,6 +768,26 @@ function ModelsTab() {
         </Notice>
       )}
       <fieldset disabled={!canEdit} className="space-y-6 min-w-0 disabled:opacity-90">
+      {canEdit && (
+        <div className="card-glass">
+          <label htmlFor="model-change-reason" className="text-sm font-semibold text-white">
+            Reason for the change
+          </label>
+          <p className="text-xs text-slate-400 mt-1 mb-3">
+            These settings decide what every organization is shown. Moving the threshold trades missed fraud against
+            false alarms (see Model performance → Operating points), so each change is kept with its reason, the old
+            and the new values. Prefer changing an organization's team capacity (Alert triage) over the model threshold.
+          </p>
+          <textarea
+            id="model-change-reason"
+            className="input w-full text-xs min-h-[64px]"
+            maxLength={1000}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="e.g. Validation on the March data showed precision 0.91 at 0.52; approved by the compliance head on 12 March"
+          />
+        </div>
+      )}
       <div className="card-glass">
         <h3 className="text-sm font-semibold text-white mb-1">
           Fraud Threshold
@@ -915,6 +999,7 @@ function ModelsTab() {
         </div>
       )}
       </fieldset>
+      <ModelHistory rows={history} />
     </div>
   );
 }

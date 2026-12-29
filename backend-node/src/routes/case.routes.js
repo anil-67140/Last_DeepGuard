@@ -6,11 +6,14 @@ const Case = require("../models/Case.model");
 const Transaction = require("../models/Transaction.model");
 const Job = require("../models/Job.model");
 const cases = require("../services/case.service");
+const triage = require("../services/triage.service");
 
 /**
  * Case management + investigator feedback.
  *
  *   GET    /api/cases/summary                       counts per queue + feedback (precision on reviewed alerts)
+ *   GET    /api/cases/worklist                      today's worklist: every P1 + top P2 alerts up to the team's capacity
+ *   GET    /api/cases/accounts                      open alerts grouped per sender account (one investigation each)
  *   GET    /api/cases?queue=untriaged|open|in_review|escalated|closed|active|mine|all   the alert / case list
  *   GET    /api/cases/assignees                     people a case can be given to (admin / auditor)
  *   GET    /api/cases/labels/export                 reviewed alerts as labelled data for retraining (admin / auditor)
@@ -54,7 +57,34 @@ async function fileNames(jobIds) {
 
 router.get("/summary", authenticate, view, async (req, res) => {
   try {
-    res.json(await cases.summary(req.user.id, await visibleJobIds(req)));
+    const ids = await visibleJobIds(req);
+    res.json(await cases.summary(req.user.id, ids, { untriaged: await triage.untriagedFilter(req.orgId, jobScope(ids)) }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+router.get("/worklist", authenticate, view, async (req, res) => {
+  try {
+    const ids = await visibleJobIds(req);
+    const w = await triage.worklist(req.orgId, jobScope(ids), jobScope(ids));
+    const names = await fileNames(w.items.map((r) => r.jobId));
+    res.json({ ...w, items: w.items.map((t) => fromTx(t, names.get(t.jobId))) });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+router.get("/accounts", authenticate, view, async (req, res) => {
+  try {
+    const ids = await visibleJobIds(req);
+    res.json(
+      await triage.byAccount(req.orgId, jobScope(ids), {
+        page: int(req.query.page, 1, 1, 1e5),
+        limit: int(req.query.limit, 25, 1, 100),
+        q: str(req.query.q)?.slice(0, 100),
+      }),
+    );
   } catch (err) {
     fail(res, err);
   }
@@ -69,20 +99,26 @@ router.get("/", authenticate, view, async (req, res) => {
     const level = LEVELS.includes(str(req.query.level)) ? str(req.query.level) : undefined;
     const q = str(req.query.q)?.slice(0, 100);
     const rx = q ? { $regex: escapeRegex(q), $options: "i" } : null;
+    const account = str(req.query.account)?.slice(0, 64); // exact sender account (the "by account" view)
+    const priority = [1, 2, 3].includes(Number(req.query.priority)) ? Number(req.query.priority) : undefined;
     const ids = await visibleJobIds(req);
     if (jobId && ids && !ids.includes(jobId)) return res.json({ queue, items: [], total: 0, page, limit });
 
     if (queue === "untriaged") {
-      const query = { isFraud: true, reviewStatus: null, ...jobScope(ids) };
-      if (jobId) query.jobId = jobId;
-      if (level) query.riskLevel = level;
-      if (rx) query.$or = [{ transactionId: rx }, { account: rx }, { toAccount: rx }, { fraudCategory: rx }];
+      // model alerts + rule alerts nobody has opened yet, minus this organization's suppressions; most urgent first
+      const extra = {};
+      if (jobId) extra.jobId = jobId;
+      if (level) extra.riskLevel = level;
+      if (account) extra.account = account;
+      if (priority) extra.priority = priority;
+      if (rx) extra.$or = [{ transactionId: rx }, { account: rx }, { toAccount: rx }, { fraudCategory: rx }];
+      const query = await triage.untriagedFilter(req.orgId, jobScope(ids), extra);
       const [rows, total] = await Promise.all([
         Transaction.find(query, {
           jobId: 1, transactionId: 1, account: 1, toAccount: 1, amountPaid: 1, paymentCurrency: 1,
-          paymentFormat: 1, timestamp: 1, riskScore: 1, riskLevel: 1, fraudCategory: 1,
+          paymentFormat: 1, timestamp: 1, riskScore: 1, riskLevel: 1, fraudCategory: 1, priority: 1, ruleHits: 1, ruleAlert: 1,
         })
-          .sort({ riskScore: -1 })
+          .sort({ priority: -1, riskScore: -1 })
           .skip((page - 1) * limit)
           .limit(limit)
           .lean(),
@@ -98,6 +134,8 @@ router.get("/", authenticate, view, async (req, res) => {
     if (queue === "mine") Object.assign(query, { "assignee.id": req.user.id, status: { $ne: "closed" } });
     if (jobId) query.jobId = jobId;
     if (level) query.riskLevel = level;
+    if (account) query.account = account;
+    if (priority) query.priority = priority;
     if (str(req.query.verdict) && cases.VERDICTS.includes(str(req.query.verdict))) query.verdict = str(req.query.verdict);
     if (rx) query.$or = [{ transactionId: rx }, { account: rx }, { toAccount: rx }, { fraudCategory: rx }, { "assignee.email": rx }];
     const sort = queue === "closed" ? { closedAt: -1 } : { riskScore: -1, updatedAt: -1 };
@@ -126,7 +164,7 @@ router.get("/labels/export", authenticate, requirePermission("data:export"), asy
   try {
     const cols = [
       "jobId", "transactionId", "timestamp", "account", "toAccount", "amount", "currency", "paymentFormat",
-      "riskScore", "riskLevel", "fraudCategory", "verdict", "label", "closedAt", "closedBy",
+      "riskScore", "riskLevel", "fraudCategory", "priority", "ruleHits", "verdict", "label", "closedAt", "closedBy",
     ];
     const cell = (v) => {
       if (v === null || v === undefined) return "";
@@ -140,7 +178,7 @@ router.get("/labels/export", authenticate, requirePermission("data:export"), asy
     const scope = jobScope(await visibleJobIds(req));
     const cursor = Case.find({ verdict: { $ne: null }, ...scope }, { notes: 0, history: 0 }).sort({ closedAt: 1 }).lean().cursor();
     for await (const c of cursor) {
-      const row = { ...c, label: c.verdict === "confirmed_fraud" ? 1 : 0, closedBy: c.closedBy?.email };
+      const row = { ...c, label: c.verdict === "confirmed_fraud" ? 1 : 0, closedBy: c.closedBy?.email, ruleHits: (c.ruleHits || []).join("|") };
       res.write(cols.map((k) => cell(row[k])).join(",") + "\n");
     }
     res.end();

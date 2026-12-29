@@ -28,7 +28,8 @@ const PERMISSIONS = {
   "cases:view": ["admin", "auditor", "analyst"], // case queue, case details, account profiles
   "cases:work": ["admin", "auditor"], // take / assign / note / close cases, SAR drafts
   "jobs:viewAll": ["admin"], // sees every job of the organization even when SHARED_HISTORY=false
-  "admin:users": ["admin"], // the organization's own users
+  "admin:users": ["admin"],
+  "triage:manage": ["admin"], // the organization's triage settings and suppressions // the organization's own users
   "admin:logs": ["admin"], // the organization's job log and audit trail
   "admin:queue": ["admin", "superadmin"], // admins see their organization's jobs in it, the superadmin all
   "admin:models": ["admin", "superadmin"], // view the AI model settings

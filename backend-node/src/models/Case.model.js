@@ -34,6 +34,8 @@ const CaseSchema = new mongoose.Schema(
     riskScore: Number,
     riskLevel: String,
     fraudCategory: String,
+    priority: Number, // triage priority when the case was opened (3 = P1, 2 = P2, 1 = P3)
+    ruleHits: { type: [String], default: undefined },
 
     status: { type: String, enum: STATUSES, default: "open" },
     verdict: { type: String, enum: [...VERDICTS, null], default: null },

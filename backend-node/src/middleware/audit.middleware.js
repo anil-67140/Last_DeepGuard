@@ -20,6 +20,10 @@ const RULES = {
   "PATCH /api/admin/users/:userId/role": "user_role_changed",
   "DELETE /api/admin/users/:userId": "user_deleted",
   "PATCH /api/admin/model-config": "model_config_changed",
+  "PUT /api/triage/settings": "triage_settings_changed",
+  "POST /api/triage/reapply": "triage_reapplied",
+  "POST /api/triage/suppressions": "suppression_added",
+  "DELETE /api/triage/suppressions/:id": "suppression_removed",
   "POST /api/admin/backups/run": "backup_created",
   "POST /api/admin/backups/:name/restore": "backup_restored",
   "DELETE /api/admin/backups/:name": "backup_deleted",
@@ -64,7 +68,12 @@ function auditTrail(req, res, next) {
         orgId: /^(org_|platform_)/.test(finalAction) ? null : req.orgId ?? null,
         action: finalAction,
         target: (params.transactionId && `${params.jobId}/${params.transactionId}`) || params.jobId || params.orgId || params.userId || params.id || params.name || (req.file && req.file.originalname) || undefined,
-        details: { method: req.method, path: req.originalUrl.split("?")[0], body: safeBody(req.body) },
+        details: {
+          method: req.method,
+          path: req.originalUrl.split("?")[0],
+          body: safeBody(req.body),
+          ...(res.locals?.auditDetails ? { change: res.locals.auditDetails } : {}), // e.g. a model setting's old/new values
+        },
         ip: req.ip,
         statusCode: res.statusCode,
       }).catch((e) => console.error("audit log write failed:", e.message));
