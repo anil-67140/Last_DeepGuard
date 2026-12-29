@@ -3,7 +3,7 @@ const { authenticate } = require("../middleware/auth.middleware");
 const { jobFilter } = require("../services/jobScope");
 const { withUploaders } = require("../services/uploaders");
 const Job = require("../models/Job.model");
-const { getOwnThreshold } = require("../services/orgThreshold.service");
+const { getOwnModel } = require("../services/orgModel.service");
 const { engineGet } = require("../services/engineInfo");
 const overviewCache = require("../services/overviewCache");
 const {
@@ -151,7 +151,7 @@ router.get("/performance", authenticate, async (req, res) => {
         ? recentJobsResult.value.reverse()
         : [];
 
-    const own = await getOwnThreshold(req.orgId);
+    const own = await getOwnModel(req.orgId);
     res.json({
       modelAvailable: !!modelInfo && !modelInfo.demo_mode,
       demoMode: modelInfo?.demo_mode ?? true,
@@ -162,8 +162,8 @@ router.get("/performance", authenticate, async (req, res) => {
       trainingInfo: modelInfo?.metadata?.training || null,
       shapFeatureImportance:
         modelInfo?.metadata?.shap_feature_importance || null,
-      ensembleWeights: modelInfo?.metadata?.ensemble_weights || null,
-      ensembleThreshold: own?.value ?? modelInfo?.metadata?.ensemble_threshold ?? null, // the organization's, for new files
+      ensembleWeights: own.weights?.value || modelInfo?.metadata?.ensemble_weights || null,
+      ensembleThreshold: own.threshold?.value ?? modelInfo?.metadata?.ensemble_threshold ?? null, // the organization's, for new files
       platformThreshold: modelInfo?.metadata?.ensemble_threshold ?? null,
       gnnAvailable: modelInfo?.gnn_available || false,
       gnnPerformance: modelInfo?.gnn_metadata?.test_performance || null,

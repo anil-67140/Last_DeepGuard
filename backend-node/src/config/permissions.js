@@ -31,9 +31,9 @@ const PERMISSIONS = {
   "admin:users": ["admin"], // the organization's own users
   "admin:logs": ["admin"], // the organization's job log and audit trail
   "admin:queue": ["admin", "superadmin"], // admins see their organization's jobs in it, the superadmin all
-  "org:threshold": ["admin"], // the organization's own alert threshold and costs
+  "org:model": ["admin"], // the organization's own alert threshold, costs and model weights
   "admin:models": ["admin", "superadmin"], // view the AI model settings
-  "admin:modelsEdit": ["superadmin"], // model weights + the threshold of organizations without their own
+  "admin:modelsEdit": ["superadmin"], // the platform's threshold and weights, for organizations without their own
   "admin:backups": ["superadmin"], // backups hold every organization's data
   "platform:orgs": ["superadmin"], // organizations, their members, platform superadmins
 };

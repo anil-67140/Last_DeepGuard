@@ -92,6 +92,7 @@ async function orgActivity(org) {
         transactionId: transactionId && names.has(jobId) ? transactionId : null,
         person: emails.get(target) || (/^user_/.test(a.action) && change.email) || null, // whose account was changed
         change: ["status", "verdict", "role"].filter((k) => typeof change[k] === "string").map((k) => change[k]).join(", ") || null,
+        weights: a.action === "weights_changed" ? (change.use_platform ? "platform" : change.ensemble_weights) : undefined,
         threshold: a.action === "threshold_changed" ? (change.use_platform ? "platform" : change.ensemble_threshold) : undefined,
       };
     }),

@@ -12,13 +12,15 @@ const OrganizationSchema = new mongoose.Schema(
     status: { type: String, enum: ["active", "suspended"], default: "active" },
     isDefault: { type: Boolean, default: false }, // the organization that took over the data from before organizations existed
     createdBy: { id: String, email: String },
-    // the organization's own alert threshold (services/orgThreshold.service.js); unset = the platform's
+    // the organization's own alert threshold (services/orgModel.service.js); unset = the platform's
     alertThreshold: {
       value: Number, // 0-1
       costs: { type: { alert: Number, missed: Number, _id: false }, default: undefined }, // when it was chosen by cost
       updatedAt: Date,
       updatedBy: { type: String },
     },
+    // its own model weights, e.g. { value: { xgboost: 0.8, autoencoder: 0.2 } }; unset = the platform's
+    modelWeights: { type: mongoose.Schema.Types.Mixed },
     legacyMigratedAt: { type: Date }, // set once the users that existed before organizations were moved in
   },
   { timestamps: true, versionKey: false },

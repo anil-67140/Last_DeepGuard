@@ -323,7 +323,7 @@ Mapped against the 20 functional requirements of Activity #3.
 | Export raw data (CSV / JSON), incl. money-trail CSV         |  ✅   |   ✅    |   ❌    |
 | See every file of the organization (an auditor sees only their own uploads) |  ✅   |   ❌    |   ✅    |
 | Admin panel: the organization's users & roles, logs, audit, queue |  ✅  |   ❌    |   ❌    |
-| Set the organization's own alert threshold and costs        |  ✅   |   ❌    |   ❌    |
+| Set the organization's own alert threshold, costs and model weights |  ✅   |   ❌    |   ❌    |
 | View the AI model settings                                  |  ✅   |   ❌    |   ❌    |
 
 **Organizations.** Every role above applies inside one organization, and every analysis, transaction, case, report and
@@ -341,8 +341,8 @@ The backend enforces this table on every route; the frontend copy (`frontend/src
 
 **Threshold by cost.** Admin panel → AI Models: enter what checking one alert costs and what a missed fraud costs. The page
 suggests the threshold with the lowest total cost, using the saved test-period results. Each organization's admin sets
-their own threshold and costs (`services/orgThreshold.service.js`); it applies to files that organization analyses from
-then on and is stored with each analysis. Organizations without their own use the platform default, set by a superadmin.
+their own threshold, costs and model weights (`services/orgModel.service.js`); a change applies to files that organization analyses from
+then on and is stored with each analysis. Organizations without their own use the platform defaults, set by a superadmin.
 
 **Drift warning.** Every uploaded file is compared with the training data (amounts, payment methods, currencies, time of
 day; `ai-engine/drift.py`). If it differs strongly, the analysis page, the upload list and the PDF report say that the

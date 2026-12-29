@@ -389,6 +389,7 @@ class BatchAnalysisRequest(BaseModel):
     job_id: Optional[str] = None
     use_gnn: bool = False
     threshold: Optional[float] = Field(None, gt=0.0, le=1.0)     # the organization's own alert threshold; None = the default
+    weights: Optional[Dict[str, float]] = None                   # …and its own model weights; None = the default
 
 
 class SingleTransactionRequest(BaseModel):
@@ -564,7 +565,8 @@ def get_fraud_category(risk_score: float, payment_format: str, amount_diff: floa
 # Core analysis
 # ─────────────────────────────────────────────
 def analyze_transactions(transactions: List[Transaction], use_gnn: bool = False, job_id: Optional[str] = None,
-                         always_shap: bool = False, gnn_only: bool = False, threshold: Optional[float] = None) -> Dict[str, Any]:
+                         always_shap: bool = False, gnn_only: bool = False, threshold: Optional[float] = None,
+                         weights: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
     start = time.time()
     n_req = len(transactions)
     r = registry
@@ -628,7 +630,7 @@ def analyze_transactions(transactions: List[Transaction], use_gnn: bool = False,
         shap_rows = None
 
     # ── combine (admin-adjustable weights; default = XGBoost probability only) ──
-    w = r.ensemble_weights
+    w = weights if weights is not None else r.ensemble_weights
     num = w.get("xgboost", 1.0) * xs + w.get("autoencoder", 0.0) * ae_s + w.get("isolation_forest", 0.0) * if_s
     den = w.get("xgboost", 1.0) + w.get("autoencoder", 0.0) + w.get("isolation_forest", 0.0)
     if gnn_s is not None and w.get("gnn", 0.0) > 0:
@@ -695,7 +697,7 @@ def analyze_transactions(transactions: List[Transaction], use_gnn: bool = False,
     if n_req >= 1000:
         logger.info(f"⏱️  {n_req} rows: total {(time.time() - start):.1f}s | SHAP {shap_ms / 1000:.1f}s for "
                     f"{sum(1 for x in shap_rows if x)} rows" + (f" ({shap_skipped} lower-risk rows over the SHAP budget)" if shap_skipped else ""))
-    return {"results": results, "history_rows": int(history_rows), "gnn_scores": gnn_s, "threshold": float(thr)}
+    return {"results": results, "history_rows": int(history_rows), "gnn_scores": gnn_s, "threshold": float(thr), "weights": dict(w)}
 
 
 # ─────────────────────────────────────────────
@@ -719,6 +721,18 @@ async def health():
     }
 
 
+def check_weights(weights):
+    allowed = {"xgboost", "autoencoder", "isolation_forest", "gnn"}
+    unknown = set(weights) - allowed
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"unknown model(s) in ensemble_weights: {sorted(unknown)}; allowed: {sorted(allowed)}")
+    if any(v < 0 for v in weights.values()):
+        raise HTTPException(status_code=400, detail="ensemble_weights must not be negative")
+    total = sum(weights.values())
+    if not abs(total - 1.0) <= 0.01:                            # also catches NaN
+        raise HTTPException(status_code=400, detail=f"ensemble_weights must sum to 1.0 (got {total:.3f})")
+
+
 @app.post("/analyze/batch", response_model=Dict[str, Any])
 def analyze_batch(request: BatchAnalysisRequest):
     """Analyze a batch. Send chunks of one upload with the SAME job_id and in time order so each chunk sees earlier history."""
@@ -726,11 +740,13 @@ def analyze_batch(request: BatchAnalysisRequest):
         raise HTTPException(status_code=400, detail="No transactions provided")
     if len(request.transactions) > MAX_BATCH:
         raise HTTPException(status_code=400, detail=f"Max {MAX_BATCH:,} transactions per batch")
+    if request.weights is not None:
+        check_weights(request.weights)
     start = time.time()
     logger.info(f"📥 Batch analysis: {len(request.transactions)} transactions | Job: {request.job_id}")
     try:
         out = analyze_transactions(request.transactions, use_gnn=request.use_gnn, job_id=request.job_id,
-                                   threshold=request.threshold)
+                                   threshold=request.threshold, weights=request.weights)
     except Exception as e:
         logger.exception("Analysis failed")
         raise HTTPException(status_code=500, detail=str(e))
@@ -751,6 +767,7 @@ def analyze_batch(request: BatchAnalysisRequest):
             "processing_time_ms": round((time.time() - start) * 1000, 2),
             "history_rows_used": out["history_rows"],
             "threshold": out["threshold"],        # the one these rows were flagged with
+            "weights": out["weights"],
             "demo_mode": registry.is_demo_mode(),
         },
         "results": results,
@@ -916,15 +933,7 @@ async def update_model_config(update: ModelConfigUpdate):
     if update.ensemble_threshold is not None and not (0.0 <= update.ensemble_threshold <= 1.0):
         raise HTTPException(status_code=400, detail="ensemble_threshold must be between 0 and 1")
     if update.ensemble_weights is not None:
-        allowed = {"xgboost", "autoencoder", "isolation_forest", "gnn"}
-        unknown = set(update.ensemble_weights) - allowed
-        if unknown:
-            raise HTTPException(status_code=400, detail=f"unknown model(s) in ensemble_weights: {sorted(unknown)}; allowed: {sorted(allowed)}")
-        if any(v < 0 for v in update.ensemble_weights.values()):
-            raise HTTPException(status_code=400, detail="ensemble_weights must not be negative")
-        total = sum(update.ensemble_weights.values())
-        if abs(total - 1.0) > 0.01:
-            raise HTTPException(status_code=400, detail=f"ensemble_weights must sum to 1.0 (got {total:.3f})")
+        check_weights(update.ensemble_weights)
     if update.ensemble_threshold is not None:
         registry.ensemble_threshold = update.ensemble_threshold
         registry.metadata["ensemble_threshold"] = update.ensemble_threshold

@@ -21,7 +21,16 @@ const ACTIONS = {
   sar_drafted: "Drafted a SAR",
   labels_exported: "Exported case decisions",
   threshold_changed: "Changed the alert threshold",
+  weights_changed: "Changed the model weights",
 };
+const weightsText = (w) =>
+  w === "platform"
+    ? "platform default"
+    : w &&
+      Object.entries(w)
+        .filter(([, v]) => v > 0)
+        .map(([k, v]) => `${k.replace(/_/g, " ")} ${Math.round(v * 100)}%`)
+        .join(", ");
 const JOB_TONE = { completed: "text-emerald-300", failed: "text-red-300" };
 const ago = (d) => (d ? timeAgo(d) : "—");
 
@@ -213,7 +222,7 @@ export default function OrgActivityPage() {
                     </Td>
                     <Td>{ACTIONS[a.action] || a.action.replace(/_/g, " ")}</Td>
                     <Td>
-                      {[a.file, a.transactionId && `transaction ${a.transactionId}`, a.person, a.change?.replace(/_/g, " "), a.threshold === "platform" ? "platform default" : a.threshold != null && `${scoreText(a.threshold * 100)} / 100`]
+                      {[a.file, a.transactionId && `transaction ${a.transactionId}`, a.person, a.change?.replace(/_/g, " "), a.threshold === "platform" ? "platform default" : a.threshold != null && `${scoreText(a.threshold * 100)} / 100`, weightsText(a.weights)]
                         .filter(Boolean)
                         .join(" · ") || "—"}
                     </Td>

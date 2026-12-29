@@ -19,7 +19,7 @@ export const PERMISSIONS = {
   "admin:users": ["admin"],
   "admin:logs": ["admin"],
   "admin:queue": ["admin", "superadmin"],
-  "org:threshold": ["admin"], // the organization's own alert threshold and costs
+  "org:model": ["admin"], // the organization's own alert threshold, costs and model weights
   "admin:models": ["admin", "superadmin"],
   "admin:modelsEdit": ["superadmin"],
   "admin:backups": ["superadmin"],

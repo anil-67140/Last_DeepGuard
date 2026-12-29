@@ -167,6 +167,16 @@ Recommendation: ${summary.recommendation}`;
   return null;
 }
 
+const MODEL_NAMES = { xgboost: "XGBoost", autoencoder: "Autoencoder", isolation_forest: "Isolation Forest", gnn: "GNN" };
+/** Where the risk score comes from: XGBoost alone, or the mix of models the organization set. */
+function scoreSource(job) {
+  const w = Object.entries(job.modelWeights || {}).filter(([k, v]) => v > 0 && MODEL_NAMES[k] && (k !== "gnn" || job.usedGnn));
+  if (!w.some(([k]) => k !== "xgboost"))
+    return "is the fraud probability from the XGBoost decision model, which also uses Autoencoder features.";
+  const total = w.reduce((a, [, v]) => a + v, 0);
+  return `is a weighted mix of models set by the organization: ${w.map(([k, v]) => `${MODEL_NAMES[k]} ${Math.round((v / total) * 100)}%`).join(", ")}.`;
+}
+
 /** Alert threshold (0-100) the job was scored with, or null if it can't be stated reliably. */
 async function getThresholdPct(jobId, evidence, used) {
   if (Number.isFinite(used)) return used * 100; // recorded with the job
@@ -573,7 +583,7 @@ function buildReportHTML(job, categoryCounts, topFrauds, evidenceHash, extras = 
 
   <div class="section">
     <div class="section-title">How to read this report</div>
-    <p class="note"><strong>Risk score (0–100)</strong> is the fraud probability from the XGBoost decision model, which also uses Autoencoder features. A transaction is <strong>flagged</strong> when its score reaches the alert threshold. Risk levels: ${bands}.</p>
+    <p class="note"><strong>Risk score (0–100)</strong> ${scoreSource(job)} A transaction is <strong>flagged</strong> when its score reaches the alert threshold. Risk levels: ${bands}.</p>
     <p class="note"><strong>Risk drivers</strong> come from SHAP, which splits each score into the contribution of every input feature: some factors raise the risk, others lower it. <strong>Red flags in the data</strong> are facts read directly from the transaction and can be checked by hand. <strong>Typology</strong> is a rule-based label from the score and payment details.</p>
   </div>
 
@@ -862,5 +872,5 @@ const verifyReport = async (req, res) => {
 module.exports = {
   generateReport,
   verifyReport,
-  _internals: { buildReportHTML, esc, loadReportData, renderPdf, getThresholdPct },
+  _internals: { scoreSource, buildReportHTML, esc, loadReportData, renderPdf, getThresholdPct },
 };

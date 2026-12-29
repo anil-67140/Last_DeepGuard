@@ -82,6 +82,11 @@ with TestClient(main.app) as c:
     assert o['summary']['threshold']==0.002 and d['summary']['threshold']==r.default_threshold==r.ensemble_threshold
     assert o['summary']['flagged_count']==len(fl)>=d['summary']['flagged_count'] and [x['risk_score'] for x in o['results']]==[x['risk_score'] for x in d['results']]
     assert c.post('/analyze/batch',json={**body,'threshold':0}).status_code==422
+    # …and its own weights: the score is that mix, the platform's weights stay
+    mix={'xgboost':0.6,'autoencoder':0.4,'isolation_forest':0.0}; m=c.post('/analyze/batch',json={**body,'weights':mix}).json()
+    assert m['summary']['weights']==mix and r.ensemble_weights['xgboost']==1.0
+    assert all(abs(x['risk_score']-(0.6*x['xgboost_score']+0.4*x['autoencoder_score']))<0.02 for x in m['results'])
+    assert c.post('/analyze/batch',json={**body,'weights':{'xgboost':0.5}}).status_code==400
     # --- G) drift: a training-like file passes, changed files are reported, batches add up to the whole
     import drift
     ref=r.drift_reference; day=ref['periods'][4]; assert ref and len(ref['periods'])>=5

@@ -598,8 +598,8 @@ function UsersTab() {
 // ─────────────────────────────────────────────
 function ModelsTab() {
   const viewing = useSelector((s) => s.auth.viewing);
-  const canEditModel = useCan("admin:modelsEdit") && !viewing; // the model is shared by every organization
-  const canEditOwn = useCan("org:threshold"); // …the threshold is each organization's own
+  const canEditModel = useCan("admin:modelsEdit") && !viewing; // the platform's settings
+  const canEditOwn = useCan("org:model"); // the organization's own threshold and weights
   const [config, setConfig] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -632,8 +632,8 @@ function ModelsTab() {
       .finally(() => setGnnLoading(false));
   }, []);
 
-  const forOrg = config?.threshold_scope === "organization";
-  const canEditThreshold = forOrg ? canEditOwn : canEditModel;
+  const forOrg = config?.scope === "organization";
+  const canEdit = forOrg ? canEditOwn : canEditModel;
   const weightSum = Object.values(weights).reduce(
     (a, b) => a + Number(b || 0),
     0,
@@ -666,13 +666,16 @@ function ModelsTab() {
       );
       return;
     }
+    applyWeights({
+      ensemble_weights: Object.fromEntries(Object.entries(weights).map(([k, v]) => [k, Number(v) || 0])),
+    });
+  };
+  const applyWeights = async (change) => {
     setSaving(true);
     try {
-      const res = await adminAPI.updateModelConfig({
-        ensemble_weights: weights,
-      });
-      // only the weights: the answer's threshold is the platform's, not this organization's
-      setConfig((c) => ({ ...c, ensemble_weights: res.data.ensemble_weights }));
+      const res = await (forOrg ? adminAPI.updateOrgWeights : adminAPI.updateModelConfig)(change);
+      setConfig((c) => ({ ...c, ...res.data }));
+      setWeights(res.data.ensemble_weights);
       toast.success("Ensemble weights updated");
     } catch (err) {
       toast.error("Failed: " + err.message);
@@ -747,12 +750,12 @@ function ModelsTab() {
         <CostThreshold
           key={JSON.stringify(config.threshold_costs)}
           config={config}
-          canEdit={canEditThreshold}
+          canEdit={canEdit}
           saving={saving}
           onApply={saveThreshold}
         />
       )}
-      <fieldset disabled={!canEditThreshold} className="min-w-0 disabled:opacity-90">
+      <fieldset disabled={!canEdit} className="min-w-0 disabled:opacity-90">
       <div className="card-glass">
         <h3 className="text-sm font-semibold text-white mb-1">
           Set the threshold by hand
@@ -795,16 +798,19 @@ function ModelsTab() {
       </div>
       </fieldset>
 
-      <fieldset disabled={!canEditModel} className="space-y-6 min-w-0 disabled:opacity-90">
+      <fieldset disabled={!canEdit} className="space-y-6 min-w-0 disabled:opacity-90">
       <div className="card-glass">
         <h3 className="text-sm font-semibold text-white mb-1">
           Ensemble Weights
         </h3>
-        {!canEditModel && (
-          <p className="text-xs text-slate-400 mb-2">
-            Read-only here: the AI model is shared by every organization, so only the superadmin changes its weights.
-          </p>
-        )}
+        <p className="text-xs text-slate-300 mb-2">
+          {!forOrg
+            ? "These are the platform's default weights, for organizations that have not set their own."
+            : config.own_weights
+              ? `This organization uses its own weights${config.weights_updated_by ? `, set by ${config.weights_updated_by}` : ""}.`
+              : "This organization uses the platform's default weights until its admin sets its own."}{" "}
+          New weights apply to files analysed from then on.
+        </p>
         <p className="text-xs text-slate-400 mb-4">
           How much each model contributes to the final risk score. Must sum to
           1.0. The default is 100% XGBoost (the Autoencoder is already an input
@@ -870,6 +876,16 @@ function ModelsTab() {
           )}
           Save Weights
         </button>
+        {forOrg && config.own_weights && canEditOwn && (
+          <button
+            type="button"
+            className="btn-secondary text-xs mt-2"
+            disabled={saving}
+            onClick={() => applyWeights({ use_platform: true })}
+          >
+            Use platform weights
+          </button>
+        )}
         {"gnn" in weights && (
           <p className="text-xs text-slate-500 mt-2">
             A "gnn" weight here only takes effect for jobs uploaded with the GNN

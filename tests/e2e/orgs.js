@@ -357,7 +357,7 @@ function finish() {
   const defAfter = await cfg(dAdmin);
   ok("Default's threshold and costs stay as they were", defAfter.own_threshold === false && defAfter.ensemble_threshold === defBefore.ensemble_threshold && !JSON.stringify(defAfter.threshold_costs || {}).includes("500"));
   r = { body: await cfg(boss) };
-  ok("…and so does the platform's", r.body.threshold_scope === "platform" && r.body.ensemble_threshold === defBefore.platform_threshold);
+  ok("…and so does the platform's", r.body.scope === "platform" && r.body.ensemble_threshold === defBefore.platform_threshold);
   r = { body: await cfg(boss, as(acmeId)) };
   ok("the superadmin sees Acme's threshold while viewing Acme", r.body.ensemble_threshold === 0.002 && r.body.threshold_updated_by === acmeAdminEmail);
   for (const [who, t, opt] of [["auditor", aAuditor, {}], ["analyst", aAnalyst, {}], ["viewing superadmin", boss, as(acmeId)]]) {
@@ -380,6 +380,38 @@ function finish() {
   ok("the change is in Acme's activity", r.body.actions.some((a) => a.action === "threshold_changed" && a.email === acmeAdminEmail && a.threshold === 0.002));
   r = await call(aAdmin, "/admin/threshold", { method: "PATCH", json: { use_platform: true } });
   ok("Acme goes back to the platform's threshold", r.status === 200 && r.body.own_threshold === false && r.body.ensemble_threshold === defBefore.platform_threshold);
+
+  // ── …and its own model weights
+  const mix = { ensemble_weights: { xgboost: 0.6, autoencoder: 0.4, isolation_forest: 0 } };
+  r = await call(aAdmin, "/admin/weights", { method: "PATCH", json: mix });
+  ok("Acme's admin sets Acme's weights", r.status === 200 && r.body.own_weights === true && r.body.ensemble_weights.autoencoder === 0.4 && r.body.own_threshold === false, r.body.error || "");
+  ok("Default and the platform keep theirs", (await cfg(dAdmin)).own_weights === false && [await cfg(dAdmin), await cfg(boss)].every((c) => JSON.stringify(c.ensemble_weights) === JSON.stringify(defBefore.ensemble_weights)));
+  ok("the superadmin sees Acme's weights while viewing Acme", (await cfg(boss, as(acmeId))).ensemble_weights.autoencoder === 0.4);
+  for (const [who, t, h] of [["auditor", aAuditor, {}], ["analyst", aAnalyst, {}], ["viewing superadmin", boss, { "X-View-Org": acmeId }]]) {
+    const x = await fetch(`${API}/admin/weights`, { method: "PATCH", headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json", ...h }, body: JSON.stringify(mix) });
+    ok(`the ${who} cannot change the weights (403)`, x.status === 403, `got ${x.status}`);
+  }
+  for (const w of [undefined, {}, { xgboost: 0.5 }, { xgboost: 1.5, autoencoder: -0.5 }, { magic: 1 }, { gnn: 1 }, { xgboost: "1" }]) {
+    r = await call(aAdmin, "/admin/weights", { method: "PATCH", json: { ensemble_weights: w } });
+    ok(`refused weights: ${JSON.stringify(w)} (400)`, r.status === 400);
+  }
+  {
+    const [a, d] = [await upload(aAuditor, csv), await upload(dAuditor, csv)];
+    const [wa, wd] = await Promise.all([waitJob(aAuditor, a.body.jobId), waitJob(dAuditor, d.body.jobId)]);
+    acmeAnalyses += 1;
+    ok("Acme's file is scored with Acme's weights, Default's with the platform's", wa?.status === "completed" && wa.modelWeights?.autoencoder === 0.4 && wd?.modelWeights?.autoencoder === 0 && wd.averageRiskScore === jd.averageRiskScore && wa.averageRiskScore !== wd.averageRiskScore, `average score acme ${wa?.averageRiskScore}, default ${wd?.averageRiskScore} ${wa?.errorMessage || ""}`);
+    const t = (await call(aAuditor, `/analysis/job/${a.body.jobId}?limit=1`)).body.transactions[0];
+    // Default scores with XGBoost alone, so its score for the same transaction is the XGBoost part
+    const x = (await call(dAuditor, `/analysis/transaction/${t.transactionId}?jobId=${d.body.jobId}`)).body;
+    const xgb = (x.transaction || x).riskScore;
+    ok("…the saved score is that mix", Math.abs(t.riskScore - (0.6 * xgb + 0.4 * t.autoencoderScore)) < 0.1, `${t.riskScore} from ${xgb} and ${t.autoencoderScore}`);
+    r = await call(aAuditor, `/reports/generate/${a.body.jobId}`);
+    ok("…and its PDF report can be made", r.status === 200 && r.body.subarray(0, 4).toString() === "%PDF");
+  }
+  r = await call(boss, `/platform/organizations/${acmeId}/activity`);
+  ok("the new weights are in Acme's activity", r.body.actions.some((a) => a.action === "weights_changed" && a.weights?.autoencoder === 0.4));
+  r = await call(aAdmin, "/admin/weights", { method: "PATCH", json: { use_platform: true } });
+  ok("Acme goes back to the platform's weights", r.status === 200 && r.body.own_weights === false && r.body.ensemble_weights.xgboost === defBefore.ensemble_weights.xgboost);
 
   // ── an organization always keeps an admin
   r = await call(aAdmin, "/auth/me");

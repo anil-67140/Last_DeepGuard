@@ -229,6 +229,8 @@ export const adminAPI = {
   updateModelConfig: (payload) => api.patch("/admin/model-config", payload),
   // the organization's own threshold: { ensemble_threshold, threshold_costs? } or { use_platform: true }
   updateOrgThreshold: (payload) => api.patch("/admin/threshold", payload),
+  // …and model weights: { ensemble_weights } or { use_platform: true }
+  updateOrgWeights: (payload) => api.patch("/admin/weights", payload),
   // FR-15: System Logs
   getLogs: (params) => api.get("/admin/logs", { params }),
   // FR-18: Bulk Processing Queue

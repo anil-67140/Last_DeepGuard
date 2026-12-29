@@ -7,7 +7,7 @@ const ROWS = [
     label: "Final risk score",
     role: "Decision",
     color: null,
-    tip: "XGBoost with autoencoder features — this decides the alert.",
+    tip: "Decides the alert. XGBoost with autoencoder features, or the mix of models set in Admin panel → AI Models.",
   },
   {
     key: "autoencoderScore",
