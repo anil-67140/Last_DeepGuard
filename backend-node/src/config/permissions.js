@@ -14,7 +14,7 @@
  * On top of that an account can be a platform SUPERADMIN ("superadmin" below). The superadmin manages organizations
  * (create, rename, suspend, their members) and the things every organization shares: the AI model settings and the
  * whole-database backups. They can also open one organization at a time and look at its work with the analyst's
- * read-only permissions (auth.middleware.js, X-View-Org); every such visit is written to the platform audit trail.
+ * read-only permissions plus its PDF reports (auth.middleware.js, X-View-Org); every such visit is written to the platform audit trail.
  *
  * The frontend mirrors this table (frontend/src/utils/permissions.js) only to hide
  * buttons; the backend checks below are what actually enforce it.
@@ -23,7 +23,7 @@ const PERMISSIONS = {
   "results:view": ["admin", "auditor", "analyst"], // dashboard, analysis, graph, performance
   "report:verify": ["admin", "auditor", "analyst"],
   "analysis:upload": ["admin", "auditor"],
-  "report:generate": ["admin", "auditor"],
+  "report:generate": ["admin", "auditor", "superadmin"], // superadmin: of the organization they have opened
   "data:export": ["admin", "auditor"], // CSV/JSON of transactions, network edges, analytics
   "cases:view": ["admin", "auditor", "analyst"], // case queue, case details, account profiles
   "cases:work": ["admin", "auditor"], // take / assign / note / close cases, SAR drafts

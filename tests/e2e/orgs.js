@@ -270,6 +270,20 @@ function finish() {
     const x = await fetch(API + p, { method: opt.method || "GET", headers, body: opt.json ? JSON.stringify(opt.json) : undefined });
     ok(`the superadmin cannot ${label} while viewing (403)`, x.status === 403, `got ${x.status}`);
   }
+  // PDF reports: allowed for the opened organization only, and the organization's own seal stays as it is
+  r = await call(aAuditor, `/reports/generate/${acmeJobId}`);
+  ok("Acme auditor makes a PDF report", r.status === 200 && r.body.subarray(0, 4).toString() === "%PDF");
+  const seal = (await call(aAuditor, `/reports/verify/${acmeJobId}`)).body;
+  r = await call(boss, `/reports/generate/${acmeJobId}`, as(acmeId));
+  ok("the superadmin gets Acme's PDF report", r.status === 200 && r.body.subarray(0, 4).toString() === "%PDF", `got ${r.status}`);
+  const seal2 = (await call(aAuditor, `/reports/verify/${acmeJobId}`)).body;
+  ok("…without replacing Acme's seal", !!seal.reportGeneratedAt && seal.reportGeneratedAt === seal2.reportGeneratedAt && seal2.serverSignatureValid && seal2.dataUnchangedSinceReport);
+  r = await call(boss, `/reports/generate/${acmeJobId}`, as(defaultOrg.id));
+  ok("…but not while Default is open (404)", r.status === 404);
+  r = await call(boss, `/reports/generate/${acmeJobId}`);
+  ok("…nor without opening an organization (404)", r.status === 404);
+  r = await call(aAnalyst, `/reports/generate/${acmeJobId}`);
+  ok("an analyst still cannot make a report (403)", r.status === 403);
   r = await call(boss, "/upload/jobs", as("no-such-organization"));
   ok("an unknown organization is refused (404)", r.status === 404 && r.body.code === "VIEW_ORG_NOT_FOUND");
   r = await call(dAdmin, "/upload/jobs", as(acmeId));

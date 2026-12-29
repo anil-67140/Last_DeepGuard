@@ -1,9 +1,8 @@
 // ReportsPage.jsx
 import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { useSelector } from "react-redux";
 import { uploadAPI, reportAPI, saveBlob } from "../utils/api";
-import { can } from "../utils/permissions";
+import { useCan } from "../utils/permissions";
 import {
   Download,
   FileText,
@@ -32,8 +31,8 @@ import {
 
 export default function ReportsPage() {
   const navigate = useNavigate();
-  const role = useSelector((s) => s.auth.role);
-  const canGenerate = can(role, "report:generate"); // FR-17: analysts are view-only
+  const canGenerate = useCan("report:generate"); // FR-17: analysts are view-only
+  const canUpload = useCan("analysis:upload");
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -175,7 +174,7 @@ export default function ReportsPage() {
             icon={FileText}
             title="No completed analyses yet"
             action={
-              canGenerate && (
+              canUpload && (
                 <button
                   onClick={() => navigate("/upload")}
                   className="btn-primary"

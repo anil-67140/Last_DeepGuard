@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
-import { useSelector } from "react-redux";
-import { can } from "../utils/permissions";
+import { useCan } from "../utils/permissions";
 import {
   analysisAPI,
   uploadAPI,
@@ -101,9 +100,8 @@ function StatTile({
 }
 
 export default function AnalysisPage() {
-  const role = useSelector((s) => s.auth.role);
-  const canGenerate = can(role, "report:generate"); // FR-17
-  const canExport = can(role, "data:export"); // analysts are view-only
+  const canGenerate = useCan("report:generate"); // FR-17
+  const canExport = useCan("data:export"); // analysts are view-only
   const { jobId } = useParams();
   const navigate = useNavigate();
   const [job, setJob] = useState(null);

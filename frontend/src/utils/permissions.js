@@ -11,7 +11,7 @@ export const PERMISSIONS = {
   "results:view": ["admin", "auditor", "analyst"],
   "report:verify": ["admin", "auditor", "analyst"],
   "analysis:upload": ["admin", "auditor"],
-  "report:generate": ["admin", "auditor"],
+  "report:generate": ["admin", "auditor", "superadmin"],
   "data:export": ["admin", "auditor"],
   "cases:view": ["admin", "auditor", "analyst"], // case queue, case details, account profiles
   "cases:work": ["admin", "auditor"], // take / assign / note / close cases, SAR drafts

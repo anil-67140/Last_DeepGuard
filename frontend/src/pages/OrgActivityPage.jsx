@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Eye } from "lucide-react";
-import { platformAPI, openOrgView } from "../utils/api";
+import toast from "react-hot-toast";
+import { ArrowLeft, Download, Eye, Loader2 } from "lucide-react";
+import { platformAPI, reportAPI, openOrgView, saveBlob } from "../utils/api";
 import { PageHeader, LoadError, MiniStat, Segmented, SkeletonStats, SkeletonTable, timeAgo, nf } from "../components/ui";
 import { StatusChip } from "./PlatformPage";
 
@@ -51,6 +52,20 @@ export default function OrgActivityPage() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [tab, setTab] = useState("files");
+  const [making, setMaking] = useState({}); // jobId -> its PDF is being made
+
+  const downloadPdf = async (f) => {
+    setMaking((m) => ({ ...m, [f.jobId]: true }));
+    try {
+      const res = await reportAPI.generateReport(f.jobId, orgId);
+      saveBlob(new Blob([res.data], { type: "application/pdf" }), `DeepGuard_Report_${f.jobId}.pdf`);
+      toast.success("PDF report downloaded");
+    } catch (e) {
+      toast.error("Could not make the report: " + e.message);
+    } finally {
+      setMaking((m) => ({ ...m, [f.jobId]: false }));
+    }
+  };
 
   const load = useCallback(() => {
     let live = true;
@@ -140,15 +155,27 @@ export default function OrgActivityPage() {
                       {nf(f.cases.open)} / {nf(f.cases.closed)}
                     </Td>
                     <Td right>
-                      <button
-                        type="button"
-                        className="btn-secondary h-8 text-xs whitespace-nowrap"
-                        disabled={f.status !== "completed"}
-                        aria-label={`Open results of ${f.name}`}
-                        onClick={() => openOrgView(orgId, `/analysis/${f.jobId}`)}
-                      >
-                        Open
-                      </button>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          className="btn-secondary h-8 text-xs whitespace-nowrap"
+                          disabled={f.status !== "completed"}
+                          aria-label={`Open results of ${f.name}`}
+                          onClick={() => openOrgView(orgId, `/analysis/${f.jobId}`)}
+                        >
+                          Open
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-primary h-8 text-xs whitespace-nowrap"
+                          disabled={f.status !== "completed" || making[f.jobId]}
+                          aria-label={`PDF report of ${f.name}`}
+                          onClick={() => downloadPdf(f)}
+                        >
+                          {making[f.jobId] ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                          {making[f.jobId] ? "Making…" : "PDF"}
+                        </button>
+                      </div>
                     </Td>
                   </Row>
                 ))}

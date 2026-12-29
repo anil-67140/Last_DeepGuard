@@ -743,7 +743,15 @@ const generateReport = async (req, res) => {
 
     // FR-11 — evidence hash (data) + server HMAC signature over hash and timestamp
     const evidenceHash = computeEvidenceHash(job, topFrauds);
-    const reportGeneratedAt = new Date();
+    // A superadmin viewing the organization must not replace its seal: their copy carries the existing one, so both
+    // PDFs stay verifiable. If the data changed since, the record is left alone too (that difference is the evidence).
+    const keepSeal = !!req.viewingOrg && !!job.reportHash;
+    const sameSeal =
+      keepSeal &&
+      job.reportHash === evidenceHash &&
+      !!job.reportGeneratedAt &&
+      sign(evidenceHash, job.reportGeneratedAt) === job.reportSignature;
+    const reportGeneratedAt = sameSeal ? job.reportGeneratedAt : new Date();
     const signature = sign(evidenceHash, reportGeneratedAt);
 
     const html = buildReportHTML(
@@ -761,7 +769,7 @@ const generateReport = async (req, res) => {
         reciprocal: data.reciprocal,
         signature,
         generatedAtIso: reportGeneratedAt.toISOString(),
-        generatedBy: `${req.user?.email || req.userId} (${req.userRole})`,
+        generatedBy: `${req.user?.email || req.userId} (${req.viewingOrg ? "superadmin" : req.userRole})`,
       },
     );
 
@@ -771,15 +779,16 @@ const generateReport = async (req, res) => {
       renderPdf(html, reportPath, `${job.originalName || ""} · ${jobId}`),
     );
 
-    await Job.findOneAndUpdate(
-      { jobId },
-      {
-        reportUrl: reportFileName,
-        reportHash: evidenceHash,
-        reportGeneratedAt,
-        reportSignature: signature,
-      },
-    );
+    if (!keepSeal)
+      await Job.findOneAndUpdate(
+        { jobId },
+        {
+          reportUrl: reportFileName,
+          reportHash: evidenceHash,
+          reportGeneratedAt,
+          reportSignature: signature,
+        },
+      );
 
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader(

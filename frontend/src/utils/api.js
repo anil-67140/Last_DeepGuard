@@ -50,7 +50,7 @@ api.interceptors.request.use(async (config) => {
   if (session?.access_token) {
     config.headers.Authorization = `Bearer ${session.access_token}`;
   }
-  Object.assign(config.headers, viewHeader());
+  if (!config.headers["X-View-Org"]) Object.assign(config.headers, viewHeader());
   return config;
 });
 
@@ -180,8 +180,12 @@ export const graphAPI = {
 };
 
 export const reportAPI = {
-  generateReport: (jobId) =>
-    api.get(`/reports/generate/${jobId}`, { responseType: "blob" }),
+  // orgId: only for a superadmin, the organization the file belongs to (when it is not the one being viewed)
+  generateReport: (jobId, orgId) =>
+    api.get(`/reports/generate/${jobId}`, {
+      responseType: "blob",
+      headers: orgId ? { "X-View-Org": orgId } : {},
+    }),
   // FR-11: verify a report's evidence hash hasn't drifted since generation
   verifyReport: (jobId) => api.get(`/reports/verify/${jobId}`),
 };

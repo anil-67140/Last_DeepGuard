@@ -10,7 +10,7 @@ const {
   verifyReport,
 } = require("../controllers/report.controller");
 
-// FR-17: report generation is Auditor/Admin; verification stays open to all roles.
+// FR-17: report generation is Auditor/Admin, or the superadmin for the organization they opened; verification stays open to all roles.
 router.get(
   "/generate/:jobId",
   authenticate,
