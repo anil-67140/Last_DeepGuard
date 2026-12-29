@@ -16,6 +16,7 @@ function accessPayload(access) {
   return {
     role,
     superadmin: !!access.superadmin,
+    viewing: !!access.viewing, // a superadmin looking at one organization, read-only
     organization: access.orgName
       ? { id: access.orgId, name: access.orgName, slug: access.orgSlug, status: access.orgStatus }
       : null,
@@ -122,6 +123,7 @@ router1.get("/me", authenticate, (req, res) => {
       orgSlug: req.orgSlug,
       orgStatus: req.orgStatus,
       superadmin: req.isSuperadmin,
+      viewing: req.viewingOrg,
     }),
   });
 });

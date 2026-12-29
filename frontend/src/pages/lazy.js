@@ -14,6 +14,7 @@ const loaders = {
   CasesPage: () => import("./CasesPage"),
   AccountPage: () => import("./AccountPage"),
   PlatformPage: () => import("./PlatformPage"),
+  OrgActivityPage: () => import("./OrgActivityPage"),
   NoOrganizationPage: () => import("./NoOrganizationPage"),
 };
 

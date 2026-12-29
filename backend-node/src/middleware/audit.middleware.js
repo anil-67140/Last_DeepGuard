@@ -59,7 +59,7 @@ function auditTrail(req, res, next) {
       AuditLog.create({
         userId: req.user?.id,
         email: req.user?.email || (isLogin ? String(req.body?.email || "").slice(0, 200) : undefined),
-        role: req.userRole || (req.isSuperadmin ? "superadmin" : undefined),
+        role: req.viewingOrg ? "superadmin" : req.userRole || (req.isSuperadmin ? "superadmin" : undefined),
         // the organization the action happened in; platform actions are kept apart (null)
         orgId: /^(org_|platform_)/.test(finalAction) ? null : req.orgId ?? null,
         action: finalAction,

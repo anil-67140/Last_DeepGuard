@@ -10,18 +10,21 @@
  *   POST   /api/platform/organizations/:orgId/members          { email, password?, role }
  *   PATCH  /api/platform/organizations/:orgId/members/:userId  { role }
  *   DELETE /api/platform/organizations/:orgId/members/:userId  takes the account out of the organization (kept)
+ *   GET    /api/platform/organizations/:orgId/activity         who did what there: people, files with results, actions
  *   GET    /api/platform/unassigned                            accounts in no organization
  *   GET    /api/platform/superadmins
  *   POST   /api/platform/superadmins                           { email }
  *   DELETE /api/platform/superadmins/:email
  *   GET    /api/platform/audit                                 platform actions (organization changes, …)
  *
- * The superadmin manages organizations but does not read their fraud data through these routes.
+ * Each answer about files or people is about ONE organization. To open its results the superadmin's browser sends the
+ * header X-View-Org: <orgId> to the normal routes (middleware/auth.middleware.js), which makes them read-only.
  */
 const router = require("express").Router();
 const { authenticate } = require("../middleware/auth.middleware");
 const { requirePermission } = require("../config/permissions");
 const orgs = require("../services/org.service");
+const { orgActivity } = require("../services/orgActivity.service");
 const AuditLog = require("../models/AuditLog.model");
 
 const guard = [authenticate, requirePermission("platform:orgs")];
@@ -83,6 +86,17 @@ router.delete(
   "/organizations/:orgId/members/:userId",
   guard,
   wrap(async (req, res) => res.json(await orgs.removeMember(String(req.params.orgId), req.params.userId, { deleteAccount: false }))),
+);
+
+router.get(
+  "/organizations/:orgId/activity",
+  guard,
+  wrap(async (req, res) => {
+    const orgId = String(req.params.orgId);
+    const org = await orgs.viewOrganization(orgId, { ...actor(req), ip: req.ip });
+    if (!org) return res.status(404).json({ error: "Organization not found" });
+    res.json(await orgActivity(org));
+  }),
 );
 
 router.get("/unassigned", guard, wrap(async (req, res) => res.json(await orgs.unassignedAccounts())));

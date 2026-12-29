@@ -10,6 +10,7 @@ const authSlice = createSlice({
     session: null,
     role: "analyst",
     superadmin: false, // platform superadmin: manages organizations
+    viewing: false, // a superadmin looking at one organization, read-only
     organization: null, // { id, name, slug, status } — null when the account is in no organization
     accessKnown: false,
     loading: false,
@@ -30,6 +31,7 @@ const authSlice = createSlice({
       if (access) {
         state.role = access.role || null;
         state.superadmin = !!access.superadmin;
+        state.viewing = !!access.viewing;
         state.organization = access.organization || null;
       } else {
         state.role =
@@ -44,6 +46,7 @@ const authSlice = createSlice({
       state.session = null;
       state.role = "analyst";
       state.superadmin = false;
+      state.viewing = false;
       state.organization = null;
       state.accessKnown = false;
       state.ready = true;

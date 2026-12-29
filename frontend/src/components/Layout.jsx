@@ -4,12 +4,12 @@ import AppErrorBoundary from "./AppErrorBoundary";
 import CommandPalette from "./CommandPalette";
 import { PageLoader } from "./ui";
 import { useSelector, useDispatch } from "react-redux";
-import { supabase, caseAPI } from "../utils/api";
+import { supabase, caseAPI, clearViewedOrg, leaveOrgView } from "../utils/api";
 import { clearUser } from "../store";
 import { prefetchRoute } from "../pages/lazy";
 import useBackendHealth from "../utils/useBackendHealth";
 import toast from "react-hot-toast";
-import { ChevronLeft, ChevronRight, ChevronDown } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronDown, Eye } from "lucide-react";
 import {
   BrandMark,
   IconOverview,
@@ -95,7 +95,7 @@ const NAV_GROUPS = [
         to: "/platform",
         icon: IconOrgs,
         label: "Organizations",
-        hint: "Create and manage organizations",
+        hint: "Manage organizations and see their work",
         permission: "platform:orgs",
       },
     ],
@@ -254,7 +254,8 @@ function HealthDot({ status }) {
   );
 }
 
-function UserMenu({ user, role, superadmin, organization, onLogout }) {
+function UserMenu({ user, role: orgRole, superadmin, viewing, organization, onLogout }) {
+  const role = viewing ? null : orgRole; // the read-only role while viewing is not the account's own role
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) return;
@@ -351,7 +352,7 @@ function ThemeChooser() {
 
 export default function Layout() {
   const auth = useSelector((s) => s.auth);
-  const { user, role, superadmin, organization } = auth;
+  const { user, role, superadmin, viewing, organization } = auth;
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -425,6 +426,7 @@ export default function Layout() {
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
+    clearViewedOrg();
     dispatch(clearUser());
     navigate("/login");
     toast.success("Signed out");
@@ -605,11 +607,28 @@ export default function Layout() {
               user={user}
               role={role}
               superadmin={superadmin}
+              viewing={viewing}
               organization={organization}
               onLogout={handleLogout}
             />
           </div>
         </header>
+
+        {viewing && (
+          <div
+            role="status"
+            className="px-4 sm:px-6 py-2 text-xs bg-amber-500/10 border-b border-amber-500/25 text-amber-200 flex items-center gap-2 flex-wrap"
+          >
+            <Eye className="w-3.5 h-3.5 flex-shrink-0" />
+            <span className="flex-1 min-w-0">
+              You are viewing <strong className="font-semibold">{organization?.name}</strong> as superadmin. Only this
+              organization's data is shown, and you cannot change it.
+            </span>
+            <button type="button" className="font-semibold underline" onClick={() => leaveOrgView()}>
+              Stop viewing
+            </button>
+          </div>
+        )}
 
         {health === "down" && (
           <div className="px-4 sm:px-6 py-2 text-xs bg-red-500/10 border-b border-red-500/20 text-red-300 flex items-center gap-2">

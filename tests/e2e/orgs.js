@@ -4,7 +4,7 @@
 //
 // Two organizations: the "Default organization" (admin@ / auditor@ / analyst@test.dev, which smoke.js filled with data)
 // and "Acme Bank", created here by the platform superadmin boss@test.dev. Everything one organization does must be
-// invisible to the other, and the superadmin manages organizations without seeing their data.
+// invisible to the other. The superadmin sees one organization at a time, read-only, and only after opening it.
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -239,6 +239,60 @@ function finish() {
   r = await call(boss, "/platform/audit");
   ok("platform audit records the organization's creation", r.status === 200 && r.body.entries.some((e) => e.action === "org_created"));
 
+  // ── the superadmin looks at one organization at a time, read-only
+  const as = (orgId, opt = {}) => ({ ...opt, headers: { "X-View-Org": orgId } });
+  const dJobId = dJobs[0].jobId;
+  r = await call(boss, "/auth/me", as(acmeId));
+  ok("superadmin opens Acme read-only", r.body.viewing === true && r.body.role === "analyst" && r.body.organization?.id === acmeId);
+  r = await call(boss, "/upload/jobs", as(acmeId));
+  ok("…sees Acme's files, with who uploaded them, and no other", r.body.length === 1 && r.body[0].jobId === acmeJobId && r.body[0].uploadedBy?.email === acmeAuditorEmail);
+  r = await call(boss, `/analysis/job/${acmeJobId}?limit=1`, as(acmeId));
+  ok("…and their results", r.status === 200 && r.body.total === acmeJob.totalTransactions, `total=${r.body.total}`);
+  r = await call(boss, "/dashboard/overview", as(acmeId));
+  ok("…the dashboard counts only Acme", r.body.totals?.jobCount === 1);
+  r = await call(boss, `/analysis/job/${dJobId}?limit=1`, as(acmeId));
+  ok("…while the Default organization's file stays hidden (404)", r.status === 404);
+  r = await call(boss, "/upload/jobs", as(defaultOrg.id));
+  ok("opening Default shows Default's files and none of Acme's", r.body.length === dJobs.length && !r.body.some((j) => j.jobId === acmeJobId));
+  r = await call(boss, `/analysis/job/${acmeJobId}?limit=1`, as(defaultOrg.id));
+  ok("…and Acme's file is hidden there (404)", r.status === 404);
+  r = await call(boss, `/analysis/job/${acmeJobId}?limit=1`);
+  ok("without opening an organization the superadmin reads no file (404)", r.status === 404);
+  const forbidden = [
+    ["change a case", `/cases/${acmeJobId}/${acmeTx.transactionId}`, { method: "PATCH", json: { status: "closed", verdict: "false_positive" } }],
+    ["change cases in bulk", "/cases/bulk", { method: "POST", json: { items: [{ jobId: acmeJobId, transactionId: acmeTx.transactionId }], status: "in_review" } }],
+    ["export data", `/analysis/job/${acmeJobId}/export?format=csv`, {}],
+    ["upload", "/upload", { method: "POST" }],
+    ["add a user through the organization's admin panel", "/admin/users", { method: "POST", json: { email: `v-${stamp}@test.dev`, password: PASS, role: "admin" } }],
+  ];
+  for (const [label, p, opt] of forbidden) {
+    const headers = { Authorization: `Bearer ${boss}`, "X-View-Org": acmeId, ...(opt.json ? { "Content-Type": "application/json" } : {}) };
+    const x = await fetch(API + p, { method: opt.method || "GET", headers, body: opt.json ? JSON.stringify(opt.json) : undefined });
+    ok(`the superadmin cannot ${label} while viewing (403)`, x.status === 403, `got ${x.status}`);
+  }
+  r = await call(boss, "/upload/jobs", as("no-such-organization"));
+  ok("an unknown organization is refused (404)", r.status === 404 && r.body.code === "VIEW_ORG_NOT_FOUND");
+  r = await call(dAdmin, "/upload/jobs", as(acmeId));
+  ok("the header does nothing for an organization admin", r.body.length === dJobs.length && !r.body.some((j) => j.jobId === acmeJobId));
+  r = await call(dAdmin, `/analysis/job/${acmeJobId}?limit=1`, as(acmeId));
+  ok("…who still cannot read Acme's file (404)", r.status === 404);
+  r = await call(dAdmin, `/platform/organizations/${acmeId}/activity`);
+  ok("…nor its activity (403)", r.status === 403);
+
+  r = await call(boss, `/platform/organizations/${acmeId}/activity`);
+  const act = r.body;
+  ok("activity lists only Acme's files with their results", act.files?.length === 1 && act.files[0].jobId === acmeJobId && act.files[0].flagged === acmeJob.flaggedCount && act.files[0].uploadedBy?.email === acmeAuditorEmail);
+  ok("activity lists only Acme's people, with their uploads", act.people?.length === 3 && act.people.every((p) => p.email.startsWith("acme-")) && act.people.find((p) => p.email === acmeAuditorEmail)?.files === 1);
+  ok("activity shows who uploaded and who worked a case", act.actions?.some((a) => a.action === "file_upload" && a.email === acmeAuditorEmail && a.file) && act.actions.some((a) => a.action === "case_updated" && a.email === acmeAdminEmail && a.transactionId === acmeTx.transactionId));
+  ok("activity counts the open case", act.totals?.casesOpen === 1 && act.totals?.files === 1);
+  r = await call(boss, `/platform/organizations/${defaultOrg.id}/activity`);
+  ok("Default's activity holds nothing of Acme", r.status === 200 && !JSON.stringify(r.body).includes(acmeJobId) && !JSON.stringify(r.body).includes("acme-"));
+  r = await call(boss, "/platform/organizations/no-such-organization/activity");
+  ok("activity of an unknown organization (404)", r.status === 404);
+  await sleep(300);
+  r = await call(boss, "/platform/audit");
+  ok("each visit is recorded once in the platform audit trail", r.body.entries.filter((e) => e.action === "org_viewed" && e.target === acmeId).length === 1);
+
   // ── live progress (socket) only for the organization's own jobs
   let ioClient = null;
   try {
@@ -301,6 +355,8 @@ function finish() {
   ok("…and cannot read its data (404)", r.status === 404);
   r = await upload(aAuditor, csv);
   ok("…or upload (403, ORG_SUSPENDED)", r.status === 403 && r.body.code === "ORG_SUSPENDED");
+  r = await call(boss, `/analysis/job/${acmeJobId}?limit=1`, as(acmeId));
+  ok("the superadmin can still look at a suspended organization", r.status === 200 && r.body.total > 0);
   r = await call(boss, `/platform/organizations/${acmeId}`, { method: "PATCH", json: { status: "active" } });
   r = await call(aAuditor, `/analysis/job/${acmeJobId}?limit=1`);
   ok("reactivated organization works again", r.status === 200 && r.body.total > 0);

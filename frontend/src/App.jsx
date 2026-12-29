@@ -1,7 +1,7 @@
 import { useEffect, Suspense } from "react";
 import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { supabase, fetchAccess } from "./utils/api";
+import { supabase, fetchAccess, clearViewedOrg } from "./utils/api";
 import { setUser, clearUser, setAuthReady, store } from "./store";
 import { canAuth } from "./utils/permissions";
 
@@ -21,6 +21,7 @@ const {
   CasesPage,
   AccountPage,
   PlatformPage,
+  OrgActivityPage,
   NoOrganizationPage,
 } = pages;
 
@@ -112,7 +113,7 @@ export default function App() {
       }
       const prev = store.getState().auth;
       if (!access && prev.user?.id === session.user?.id)
-        access = { role: prev.role, superadmin: prev.superadmin, organization: prev.organization };
+        access = { role: prev.role, superadmin: prev.superadmin, viewing: prev.viewing, organization: prev.organization };
       // organization + role from the backend; backend unreachable on first load → no access until it answers
       // backend unreachable on the first load: access stays unknown (pages show their own "can't reach" state)
       dispatch(setUser({ user: session.user, session, access }));
@@ -130,6 +131,7 @@ export default function App() {
       if (event === "SIGNED_IN" && session) {
         setTimeout(() => applySession(session), 0); // don't await Supabase/network calls inside this callback
       } else if (event === "SIGNED_OUT") {
+        clearViewedOrg();
         dispatch(clearUser());
         navigate("/login");
       }
@@ -181,6 +183,14 @@ export default function App() {
             element={
               <ProtectedRoute permission="platform:orgs">
                 <PlatformPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="platform/:orgId"
+            element={
+              <ProtectedRoute permission="platform:orgs">
+                <OrgActivityPage />
               </ProtectedRoute>
             }
           />

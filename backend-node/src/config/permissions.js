@@ -13,8 +13,8 @@
  *
  * On top of that an account can be a platform SUPERADMIN ("superadmin" below). The superadmin manages organizations
  * (create, rename, suspend, their members) and the things every organization shares: the AI model settings and the
- * whole-database backups. Being superadmin gives no access to an organization's fraud data; a superadmin who also
- * belongs to an organization sees that organization's data through their role there, like anyone else.
+ * whole-database backups. They can also open one organization at a time and look at its work with the analyst's
+ * read-only permissions (auth.middleware.js, X-View-Org); every such visit is written to the platform audit trail.
  *
  * The frontend mirrors this table (frontend/src/utils/permissions.js) only to hide
  * buttons; the backend checks below are what actually enforce it.
@@ -56,7 +56,7 @@ const ROLE_LABELS = {
   admin: "Full access inside the organization: analyses, reports, exports and its administration.",
   auditor: "Can upload files and work on, report and export their own analyses.",
   analyst: "View-only access to every analysis of the organization: results, graphs, cases and report verification.",
-  superadmin: "Manages organizations, their admins, the AI model settings and backups.",
+  superadmin: "Manages organizations, their admins, the AI model settings and backups, and can view each organization's work (read-only).",
 };
 
 /** Express middleware: 403 unless the request holds the permission. Use after authenticate. */

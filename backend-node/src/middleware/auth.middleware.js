@@ -168,6 +168,20 @@ const authenticate = async (req, res, next) => {
     req.orgSlug = access.orgSlug;
     req.orgStatus = access.orgStatus;
     req.isSuperadmin = !!access.superadmin;
+    const viewId = req.headers["x-view-org"];
+    // Only a superadmin can view another organization; for everyone else the header does nothing.
+    if (viewId && req.isSuperadmin) {
+      const { viewOrganization } = require("../services/org.service");
+      const org = await viewOrganization(String(viewId), { id: user.id, email: user.email, ip: req.ip });
+      if (!org) return res.status(404).json({ error: "This organization no longer exists", code: "VIEW_ORG_NOT_FOUND" });
+      // exactly ONE organization, read-only: the whole request behaves like that organization's analyst
+      req.viewingOrg = true;
+      req.userRole = "analyst";
+      req.orgId = org.orgId;
+      req.orgName = org.name;
+      req.orgSlug = org.slug;
+      req.orgStatus = org.status;
+    }
     req.authenticated = true;
 
     next();

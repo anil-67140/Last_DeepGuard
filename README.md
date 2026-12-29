@@ -330,9 +330,12 @@ log belongs to exactly one organization: members of another organization cannot 
 A **platform superadmin** (`SUPERADMIN_EMAILS` or `node scripts/superadmin.js <email>`) manages organizations from the
 Organizations page (`/platform`, `routes/platform.routes.js`, `services/org.service.js`): create one with its first
 admin, add members, suspend, delete, and choose other superadmins. Only a superadmin changes the shared AI model
-settings and runs backups; it sees no organization's fraud data unless it is also a member. Existing data and accounts
+settings and runs backups. **View work** on the Organizations page shows one organization's files with results, its people
+and what each of them did (`services/orgActivity.service.js`); from there the superadmin can open that organization's
+dashboard, analyses and cases read-only. Only one organization is open at a time, so data is never mixed, and each visit
+is written to the platform audit trail (`org_viewed`). Existing data and accounts
 are moved into a *Default organization* on the first start. New sign-ups belong to no organization and see nothing
-until an admin adds them. `tests/e2e/orgs.js` checks the isolation (99 checks). Upload, report generation, exports and every admin action are written to the audit log (`GET /api/admin/audit`, admin only — there is no Audit tab in the UI yet).
+until an admin adds them. `tests/e2e/orgs.js` checks the isolation. Upload, report generation, exports and every admin action are written to the audit log (`GET /api/admin/audit`, admin only — there is no Audit tab in the UI yet).
 The backend enforces this table on every route; the frontend copy (`frontend/src/utils/permissions.js`) only hides buttons.
 
 **Threshold by cost.** Admin panel → AI Models: enter what checking one alert costs and what a missed fraud costs. The page

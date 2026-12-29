@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
 import { createPortal } from "react-dom";
+import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
 import { Loader2, Plus, UserPlus, Trash2, X, Pause, Play, Pencil, Check, ShieldCheck } from "lucide-react";
 import { platformAPI } from "../utils/api";
@@ -10,7 +11,8 @@ import { IconOrgs } from "../components/icons";
 /**
  * Platform console (superadmin). Each organization's data is completely separate; from here the superadmin creates
  * organizations with their first admin, manages members, suspends or deletes organizations, places accounts that
- * signed up by themselves, and decides who else is a superadmin. No organization's fraud data is shown here.
+ * signed up by themselves, and decides who else is a superadmin. An organization's work (people, files, results) opens
+ * on its own page, one organization at a time (OrgActivityPage).
  */
 const ROLES = ["admin", "auditor", "analyst"];
 const ROLE_HINT = {
@@ -82,7 +84,7 @@ export default function PlatformPage() {
         <div className="px-5 py-4 border-b border-slate-700 flex items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-white">All organizations</h2>
-            <p className="text-xs text-slate-500 mt-0.5">{nf(totals.analyses)} analyses in total. Click an organization to manage it.</p>
+            <p className="text-xs text-slate-500 mt-0.5">{nf(totals.analyses)} analyses in total. Click an organization to manage it, or View work to see its people, files and results.</p>
           </div>
         </div>
         {orgs === null ? (
@@ -112,6 +114,7 @@ export default function PlatformPage() {
                   <th className="px-3 py-2.5 font-semibold text-right">Flagged</th>
                   <th className="px-3 py-2.5 font-semibold">Last analysis</th>
                   <th className="px-5 py-2.5 font-semibold">Status</th>
+                  <th className="px-5 py-2.5"><span className="sr-only">Work</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -142,6 +145,16 @@ export default function PlatformPage() {
                     <td className="px-5 py-3">
                       <StatusChip status={o.status} />
                     </td>
+                    <td className="px-5 py-3 text-right">
+                      <Link
+                        to={`/platform/${o.orgId}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="btn-secondary h-8 text-xs whitespace-nowrap"
+                        aria-label={`View work of ${o.name}`}
+                      >
+                        View work
+                      </Link>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -170,7 +183,7 @@ export default function PlatformPage() {
   );
 }
 
-function StatusChip({ status }) {
+export function StatusChip({ status }) {
   return status === "active" ? (
     <span className="chip text-emerald-300 bg-emerald-500/10 border-emerald-500/25">Active</span>
   ) : (
@@ -549,7 +562,7 @@ function Superadmins({ list, myEmail, onDone }) {
         <ShieldCheck className="w-4 h-4 text-amber-300" /> Platform superadmins
       </h2>
       <p className="text-xs text-slate-500 mt-0.5 mb-4">
-        They manage organizations, the shared AI model settings and backups. It gives no access to an organization's data.
+        They manage organizations, the shared AI model settings and backups. They can view each organization's work but not change it.
       </p>
       <ul className="space-y-1.5 mb-4">
         {list.map((s) => (

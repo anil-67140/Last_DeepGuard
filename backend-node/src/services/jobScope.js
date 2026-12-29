@@ -4,7 +4,9 @@ const { can } = require("../config/permissions");
 /**
  * Which analyses a request may see. The ONE place that decides it: every route that returns data from an uploaded file
  * goes through here. ALWAYS limited to the user's own organization: a user in no organization (or a suspended one) sees
- * nothing, and the platform superadmin sees no organization's data through this route. Inside the organization:
+ * nothing. A platform superadmin sees nothing either until they open ONE organization (header X-View-Org, see
+ * auth.middleware.js); the request then has that organization's id and the read-only analyst role, so two
+ * organizations' data can never end up in one answer. Inside the organization:
  *
  *   admin    every analysis
  *   analyst  every analysis (read-only: what they may DO is limited by config/permissions.js)

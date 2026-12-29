@@ -180,6 +180,37 @@ async function resolveAccess(user) {
   return value;
 }
 
+// ── a superadmin looking at one organization ─────────────────────────────────
+const VIEW_LOG_MS = 30 * 60 * 1000;
+const viewLogged = new Map(); // "userId:orgId" -> time of the last audit entry
+
+/**
+ * The organization a superadmin wants to look at (a suspended one too), or null. The caller must have checked that the
+ * account is a superadmin. Every visit is written to the platform audit trail, at most once per 30 minutes.
+ */
+async function viewOrganization(orgId, viewer) {
+  const org = await Organization.findOne({ orgId }).lean();
+  if (!org) return null;
+  const key = `${viewer.id}:${orgId}`;
+  if (Date.now() - (viewLogged.get(key) || 0) > VIEW_LOG_MS) {
+    viewLogged.set(key, Date.now());
+    AuditLog.create({
+      userId: viewer.id,
+      email: viewer.email,
+      role: "superadmin",
+      orgId: null,
+      action: "org_viewed",
+      target: orgId,
+      details: { organization: org.name },
+      ip: viewer.ip,
+    }).catch((e) => {
+      viewLogged.delete(key);
+      console.error("audit log write failed:", e.message);
+    });
+  }
+  return org;
+}
+
 // ── Supabase account helpers ─────────────────────────────────────────────────
 async function listAuthUsers() {
   const out = [];
@@ -478,6 +509,7 @@ module.exports = {
   normEmail,
   isEnvSuperadmin,
   resolveAccess,
+  viewOrganization,
   invalidateAccess,
   migrateLegacyData,
   listMembers,

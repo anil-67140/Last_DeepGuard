@@ -29,7 +29,7 @@ export const ROLE_LABELS = {
   admin: "Full access inside your organization: analyses, reports, exports and its administration.",
   auditor: "Can upload files and work on, report and export their own analyses.",
   analyst: "View-only access to every analysis of your organization: results, graphs, cases and report verification.",
-  superadmin: "Manages organizations, their admins, the AI model settings and backups.",
+  superadmin: "Manages organizations, their admins, the AI model settings and backups, and can view each organization's work (read-only).",
 };
 
 /** can(role, permission, superadmin?) */

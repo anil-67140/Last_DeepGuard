@@ -13,6 +13,35 @@ const api = axios.create({
   timeout: 300000,
 });
 
+// ── A superadmin looking at one organization ──
+// The chosen organization is sent with every request; the backend then answers with that organization's data only,
+// read-only, and ignores the header for everyone who is not a superadmin. Kept per browser tab. Opening and leaving an
+// organization reloads the app, so nothing of the previous one can stay on the screen or in memory.
+const VIEW_KEY = "dg.viewOrg";
+export function viewedOrg() {
+  try {
+    return sessionStorage.getItem(VIEW_KEY);
+  } catch {
+    return null;
+  }
+}
+export function clearViewedOrg() {
+  try {
+    sessionStorage.removeItem(VIEW_KEY);
+  } catch {
+    /* storage blocked: nothing was stored */
+  }
+}
+export function openOrgView(orgId, path = "/dashboard") {
+  sessionStorage.setItem(VIEW_KEY, orgId);
+  window.location.assign(path);
+}
+export function leaveOrgView(path = "/platform") {
+  clearViewedOrg();
+  window.location.assign(path);
+}
+const viewHeader = () => (viewedOrg() ? { "X-View-Org": viewedOrg() } : {});
+
 // Auto-attach Supabase JWT
 api.interceptors.request.use(async (config) => {
   const {
@@ -21,6 +50,7 @@ api.interceptors.request.use(async (config) => {
   if (session?.access_token) {
     config.headers.Authorization = `Bearer ${session.access_token}`;
   }
+  Object.assign(config.headers, viewHeader());
   return config;
 });
 
@@ -81,10 +111,20 @@ export async function fetchAccess(accessToken) {
   try {
     const { data } = await axios.get(
       `${import.meta.env.VITE_API_URL || "http://localhost:4000/api"}/auth/me`,
-      { headers: { Authorization: `Bearer ${accessToken}` }, timeout: 10000 },
+      { headers: { Authorization: `Bearer ${accessToken}`, ...viewHeader() }, timeout: 10000 },
     );
-    return { role: data.role || null, superadmin: !!data.superadmin, organization: data.organization || null };
-  } catch {
+    if (!data.viewing) clearViewedOrg(); // left over from another account in this tab
+    return {
+      role: data.role || null,
+      superadmin: !!data.superadmin,
+      viewing: !!data.viewing,
+      organization: data.organization || null,
+    };
+  } catch (err) {
+    if (err.response?.data?.code === "VIEW_ORG_NOT_FOUND" && viewedOrg()) {
+      clearViewedOrg(); // it was deleted meanwhile: back to the normal account
+      return fetchAccess(accessToken);
+    }
     return null;
   }
 }
@@ -209,6 +249,7 @@ export const platformAPI = {
   createOrganization: (payload) => api.post("/platform/organizations", payload),
   updateOrganization: (orgId, payload) => api.patch(`/platform/organizations/${orgId}`, payload),
   deleteOrganization: (orgId) => api.delete(`/platform/organizations/${orgId}`),
+  activity: (orgId) => api.get(`/platform/organizations/${orgId}/activity`),
   members: (orgId) => api.get(`/platform/organizations/${orgId}/members`),
   addMember: (orgId, payload) => api.post(`/platform/organizations/${orgId}/members`, payload),
   setMemberRole: (orgId, userId, role) => api.patch(`/platform/organizations/${orgId}/members/${userId}`, { role }),
