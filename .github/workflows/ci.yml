@@ -88,7 +88,7 @@ jobs:
           (cd backend-node && node src/server.js > ../backend.log 2>&1 &)
 
       - name: Unit tests
-        run: node --test tests/unit/
+        run: node --test tests/unit/*.test.mjs
 
       - name: Smoke test
         run: node tests/e2e/smoke.js
