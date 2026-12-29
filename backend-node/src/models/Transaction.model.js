@@ -40,6 +40,15 @@ const TransactionSchema = new mongoose.Schema(
     reviewStatus: { type: String },
     reviewVerdict: { type: String },
 
+    // Alert triage (services/triage.service.js), written after the model has scored the whole analysis.
+    // ruleHits: AML scenario rules this transfer matched (FAN_OUT, FAN_IN, STRUCTURING, ROUND_TRIP, PASS_THROUGH).
+    //   default undefined (not []) so the millions of rows that match nothing store no extra field.
+    ruleHits: { type: [String], default: undefined },
+    // ruleAlert: the model alone did not flag it (Medium score), but AML rules did → it goes to the alert queue too
+    ruleAlert: { type: Boolean },
+    // priority: 3 = P1 escalate now, 2 = P2 review, 1 = P3 monitor (not queued); absent = not an alert
+    priority: { type: Number },
+
     // Graph metadata
     graphLinks: [{ type: String }], // list of connected account IDs
 
@@ -59,6 +68,12 @@ TransactionSchema.index({ jobId: 1, isFraud: 1 });
 TransactionSchema.index(
   { reviewStatus: 1, riskScore: -1 },
   { name: "alert_queue", partialFilterExpression: { isFraud: true } },
+);
+// The alert queue (P1/P2 = model alerts + rule alerts) is a small share of all rows: a partial index holds only them,
+// in queue order, so the worklist, counts and per-account views never scan the whole collection.
+TransactionSchema.index(
+  { reviewStatus: 1, priority: -1, riskScore: -1, jobId: 1 },
+  { name: "triage_queue", partialFilterExpression: { priority: { $gte: 2 } } },
 );
 // Uniqueness is scoped to (jobId, transactionId) rather than transactionId
 // alone — transactionId is often an auto-generated "TX-1, TX-2, ..." sequence

@@ -11,8 +11,12 @@ import { PageHeader, Segmented, EmptyState, Notice, SkeletonTable, timeAgo, nf }
 import { IconCases, IconSearch, IconFlag, IconAlert, IconPrecision } from "../components/icons";
 import CaseReview, { CaseStatusChip } from "../components/CaseReview";
 import { LEVEL_COLORS } from "../components/viz/riskBands";
+import { PRIORITY, RULE_LABELS, PriorityChip, RuleChips } from "../utils/triage";
 
+// "worklist" and "accounts" are views of the untriaged alerts: today's share by team capacity, and one row per account
 const QUEUES = [
+  { value: "worklist", label: "Today's worklist" },
+  { value: "accounts", label: "By account" },
   { value: "untriaged", label: "Not reviewed", key: "untriaged" },
   { value: "mine", label: "My cases", key: "mine" },
   { value: "active", label: "Active", key: "active" },
@@ -21,6 +25,7 @@ const QUEUES = [
   { value: "all", label: "All cases" },
 ];
 const LEVELS = ["", "Critical", "High", "Medium"];
+const PRIORITIES = [["", "Any priority"], ["3", "P1 · Escalate"], ["2", "P2 · Review"]];
 const PAGE = 25;
 const money = (n, cur) =>
   `${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}${cur && cur !== "US Dollar" ? ` ${cur}` : ""}`;
@@ -120,6 +125,33 @@ function CaseDrawer({ row, onClose, onChange }) {
           </dl>
         </div>
 
+        {(row.priority || row.ruleHits?.length > 0) && (
+          <div className="rounded-xl border border-slate-700 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-[11px] uppercase tracking-wider text-slate-500">Triage</p>
+              <PriorityChip p={row.priority} />
+            </div>
+            {PRIORITY[row.priority] && (
+              <p className="text-xs text-slate-400">
+                <span className="text-slate-200 font-medium">{PRIORITY[row.priority].name}.</span> {PRIORITY[row.priority].hint}
+              </p>
+            )}
+            {row.ruleAlert && (
+              <Notice tone="info">The model alone scored this Medium; it is in the queue because AML scenario rules matched.</Notice>
+            )}
+            {row.ruleHits?.length > 0 && (
+              <ul className="space-y-1.5">
+                {row.ruleHits.map((r) => (
+                  <li key={r} className="text-xs">
+                    <span className="text-sky-300 font-medium">{RULE_LABELS[r]?.label || r}</span>
+                    <span className="text-slate-400"> — {RULE_LABELS[r]?.desc}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         <CaseReview tx={row} jobId={row.jobId} onChange={onChange} />
 
         <div className="grid grid-cols-2 gap-2">
@@ -141,13 +173,104 @@ function CaseDrawer({ row, onClose, onChange }) {
   );
 }
 
+/** What today's worklist is made of: capacity, what is already done today, and what waits. */
+function WorklistBanner({ w }) {
+  const role = useSelector((s) => s.auth.role);
+  const used = w.reviewedToday || 0;
+  const pct = Math.min(100, Math.round((used / Math.max(w.capacity, 1)) * 100));
+  return (
+    <div className="px-4 py-3 border-b border-slate-700 bg-slate-800/30 grid gap-3 md:grid-cols-[1fr_auto] items-center">
+      <div className="space-y-2 min-w-0">
+        <p className="text-xs text-slate-300">
+          <span className="font-semibold text-white">{nf(w.shown)}</span> alert{w.shown === 1 ? "" : "s"} for today
+          {w.p1Total > 0 && (
+            <>
+              {" "}· <span className="font-semibold" style={{ color: PRIORITY[3].color }}>{nf(w.p1Total)} P1</span> (always included)
+            </>
+          )}
+          {" "}· {nf(w.backlog)} in the backlog
+          {w.suppressed > 0 && <> · {nf(w.suppressed)} suppressed</>}
+          {w.cutoffScore != null && <> · today's cut-off score {Number(w.cutoffScore).toFixed(1)}</>}
+        </p>
+        <div className="flex items-center gap-2">
+          <div className="h-1.5 flex-1 max-w-xs rounded-full bg-slate-700 overflow-hidden" aria-hidden="true">
+            <div className="h-full rounded-full bg-emerald-500" style={{ width: `${pct}%` }} />
+          </div>
+          <span className="text-[11px] text-slate-500 tabular-nums">
+            {nf(used)} of {nf(w.capacity)} reviewed today
+          </span>
+        </div>
+      </div>
+      {role === "admin" && (
+        <Link to="/admin?tab=triage" className="btn-ghost text-xs justify-self-start md:justify-self-end">
+          Change capacity & rules
+        </Link>
+      )}
+    </div>
+  );
+}
+
+/** One row per sender account with open alerts: decide once for the account instead of alert by alert. */
+function AccountTable({ rows, loading, onOpen }) {
+  return (
+    <div className={`overflow-x-auto ${loading ? "opacity-60" : ""}`}>
+      <table className="dg-table w-full text-xs">
+        <thead>
+          <tr>
+            <th>Priority</th>
+            <th>Account</th>
+            <th className="text-right">Open alerts</th>
+            <th className="text-right">Highest score</th>
+            <th className="text-right">Amount</th>
+            <th className="text-right">Receivers</th>
+            <th>Rules · typology</th>
+            <th>Last activity</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((a) => (
+            <tr
+              key={a.account}
+              tabIndex={0}
+              onClick={() => onOpen(a.account)}
+              onKeyDown={(e) => e.key === "Enter" && onOpen(a.account)}
+              className="cursor-pointer outline-none hover:bg-slate-800/40 focus-visible:bg-slate-800/60"
+            >
+              <td className="px-4 py-2.5">
+                <PriorityChip p={a.maxPriority} small />
+              </td>
+              <td className="px-4 py-2.5 font-mono text-slate-200">{a.account}</td>
+              <td className="px-4 py-2.5 text-right tabular-nums text-slate-200">
+                {nf(a.alerts)}
+                {a.untriaged < a.alerts && <span className="text-slate-500"> ({nf(a.untriaged)} new)</span>}
+              </td>
+              <td className="px-4 py-2.5 text-right tabular-nums text-slate-200">{Number(a.maxScore || 0).toFixed(1)}</td>
+              <td className="px-4 py-2.5 text-right tabular-nums text-slate-200">
+                {(a.currencies || []).length === 1 ? money(a.amount, a.currencies[0]) : `${(a.currencies || []).length} currencies`}
+              </td>
+              <td className="px-4 py-2.5 text-right tabular-nums text-slate-400">{nf(a.receivers)}</td>
+              <td className="px-4 py-2.5 max-w-[16rem]">
+                <RuleChips rules={a.rules} />
+                <p className="text-[10.5px] text-slate-500 truncate">{(a.categories || []).filter((c) => c && c !== "Clean").join(", ")}</p>
+              </td>
+              <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap">{timeAgo(a.last)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function CasesPage() {
   const role = useSelector((s) => s.auth.role);
   const canWork = can(role, "cases:work");
   const canExport = can(role, "data:export");
   const [params, setParams] = useSearchParams();
-  const queue = QUEUES.some((q) => q.value === params.get("queue")) ? params.get("queue") : "untriaged";
+  const queue = QUEUES.some((q) => q.value === params.get("queue")) ? params.get("queue") : "worklist";
+  const account = params.get("account") || ""; // one account's alerts (from the "By account" view)
   const [level, setLevel] = useState("");
+  const [priority, setPriority] = useState("");
   const [qInput, setQInput] = useState(params.get("q") || "");
   const [q, setQ] = useState(params.get("q") || "");
   const [page, setPage] = useState(1);
@@ -166,7 +289,7 @@ export default function CasesPage() {
     const t = setTimeout(() => setQ(qInput.trim()), 300);
     return () => clearTimeout(t);
   }, [qInput]);
-  useEffect(() => setPage(1), [queue, level, q]);
+  useEffect(() => setPage(1), [queue, level, q, priority, account]);
 
   const loadSummary = useCallback(() => {
     caseAPI
@@ -179,16 +302,29 @@ export default function CasesPage() {
     const id = ++reqId.current;
     setLoading(true);
     try {
-      const r = await caseAPI.list({ queue, level: level || undefined, q: q || undefined, page, limit: PAGE });
+      const r =
+        queue === "worklist"
+          ? await caseAPI.worklist()
+          : queue === "accounts"
+            ? await caseAPI.accounts({ q: q || undefined, page, limit: PAGE })
+            : await caseAPI.list({
+                queue,
+                level: level || undefined,
+                q: q || undefined,
+                priority: priority || undefined,
+                account: account || undefined,
+                page,
+                limit: PAGE,
+              });
       if (id !== reqId.current) return;
-      setData(r.data);
+      setData({ ...r.data, view: queue });
       setError(null);
     } catch (e) {
       if (id === reqId.current) setError(errText(e));
     } finally {
       if (id === reqId.current) setLoading(false);
     }
-  }, [queue, level, q, page]);
+  }, [queue, level, q, priority, account, page]);
 
   useEffect(() => {
     load();
@@ -201,7 +337,11 @@ export default function CasesPage() {
     loadSummary();
   };
 
-  const items = data?.items || [];
+  const isAccounts = queue === "accounts";
+  // rows of another view (still on screen while the new one loads) are never drawn in the wrong table
+  const sameView = data?.view === queue;
+  const items = !isAccounts && sameView ? data?.items || [] : [];
+  const accounts = isAccounts && sameView ? data?.items || [] : [];
   const pages = Math.max(1, Math.ceil((data?.total || 0) / PAGE));
   const allPicked = items.length > 0 && items.every((r) => picked.has(keyOf(r)));
   const toggle = (r) =>
@@ -263,7 +403,7 @@ export default function CasesPage() {
       <PageHeader
         eyebrow="Investigation"
         title="Cases"
-        sub="Every flagged transaction from every analysis, highest risk first. Take a case, check the evidence, and close it as confirmed fraud or a false alarm."
+        sub="Alerts from the model and the AML rules, most urgent first. Start with today's worklist: every P1 plus the highest P2 alerts your team can review today."
         actions={
           canExport && (
             <button className="btn-secondary text-xs" onClick={exportLabels} disabled={!fb?.reviewed} title="Reviewed alerts as labelled data for retraining the model">
@@ -325,13 +465,25 @@ export default function CasesPage() {
             options={QUEUES.map((o) => ({ ...o, count: o.key && summary ? nf(counts[o.key]) : undefined }))}
           />
           <div className="flex-1" />
-          <select className="input !w-auto text-xs !py-1.5" value={level} onChange={(e) => setLevel(e.target.value)} aria-label="Risk level">
-            {LEVELS.map((l) => (
-              <option key={l} value={l}>
-                {l || "Any risk level"}
-              </option>
-            ))}
-          </select>
+          {queue !== "worklist" && !isAccounts && (
+            <>
+              <select className="input !w-auto text-xs !py-1.5" value={priority} onChange={(e) => setPriority(e.target.value)} aria-label="Priority">
+                {PRIORITIES.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+              <select className="input !w-auto text-xs !py-1.5" value={level} onChange={(e) => setLevel(e.target.value)} aria-label="Risk level">
+                {LEVELS.map((l) => (
+                  <option key={l} value={l}>
+                    {l || "Any risk level"}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+          {queue !== "worklist" && (
           <label className="relative">
             <IconSearch className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
             <input
@@ -342,7 +494,35 @@ export default function CasesPage() {
               aria-label="Search cases"
             />
           </label>
+          )}
         </div>
+
+        {account && !isAccounts && queue !== "worklist" && (
+          <div className="px-4 py-2 border-b border-slate-700 flex items-center gap-2 text-xs bg-slate-800/40">
+            <span className="text-slate-400">Alerts sent by</span>
+            <Link to={`/accounts/${encodeURIComponent(account)}`} className="font-mono text-sky-300 hover:underline">
+              {account}
+            </Link>
+            {canWork && items.length > 0 && (
+              <button className="btn-ghost text-xs !py-0.5" onClick={() => setPicked(new Set(items.map(keyOf)))}>
+                Select all {items.length}
+              </button>
+            )}
+            <button
+              className="icon-btn ml-auto"
+              aria-label="Show all accounts"
+              onClick={() => {
+                const n = new URLSearchParams(params);
+                n.delete("account");
+                setParams(n);
+              }}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {queue === "worklist" && sameView && <WorklistBanner w={data} />}
 
         {canWork && picked.size > 0 && (
           <div role="toolbar" aria-label="Bulk actions" className="px-4 py-2.5 border-b border-slate-700 bg-sky-500/5 flex items-center gap-2 flex-wrap fade-in">
@@ -371,11 +551,23 @@ export default function CasesPage() {
           </div>
         )}
 
-        {loading && !data ? (
+        {loading && !sameView ? (
           <SkeletonTable rows={8} cols={7} title={false} className="border-0 rounded-none" />
+        ) : isAccounts ? (
+          accounts.length === 0 && !error ? (
+            <EmptyState icon={IconCases} title="No open alerts">
+              Accounts appear here while they have alerts that are not closed yet.
+            </EmptyState>
+          ) : (
+            <AccountTable rows={accounts} loading={loading} onOpen={(a) => setParams({ queue: "untriaged", account: a })} />
+          )
         ) : items.length === 0 && !error ? (
-          <EmptyState icon={IconCases} title={queue === "untriaged" ? "Nothing waiting for review" : "No cases here"}>
-            {queue === "untriaged"
+          <EmptyState icon={IconCases} title={queue === "untriaged" || queue === "worklist" ? "Nothing waiting for review" : "No cases here"}>
+            {queue === "worklist"
+              ? data?.remainingToday === 0 && data?.total > 0
+                ? "Today's capacity is used up. The remaining alerts wait in the backlog for tomorrow (P1 alerts would still appear here)."
+                : "No alert is waiting. New alerts appear here as soon as an analysis finishes."
+              : queue === "untriaged"
               ? q || level
                 ? "No unreviewed alert matches these filters."
                 : "Every flagged transaction has been picked up. New alerts appear here as soon as an analysis finishes."
@@ -396,11 +588,12 @@ export default function CasesPage() {
                     />
                   </th>
                   )}
+                  <th>Priority</th>
                   <th>Risk</th>
                   <th>Transaction</th>
                   <th>From → To</th>
                   <th className="text-right">Amount</th>
-                  <th>Typology</th>
+                  <th>Typology · rules</th>
                   <th>Status</th>
                   <th>Owner</th>
                   <th>{queue === "untriaged" ? "When" : "Updated"}</th>
@@ -424,6 +617,9 @@ export default function CasesPage() {
                         </td>
                       )}
                       <td className="px-4 py-2.5">
+                        <PriorityChip p={r.priority} small />
+                      </td>
+                      <td className="px-4 py-2.5">
                         <span className="inline-flex items-center gap-2">
                           <span className="font-bold tabular-nums" style={{ color }}>
                             {Number(r.riskScore || 0).toFixed(1)}
@@ -439,13 +635,16 @@ export default function CasesPage() {
                         {r.account || "—"} <span className="text-slate-600">→</span> {r.toAccount || "—"}
                       </td>
                       <td className="px-4 py-2.5 text-right text-slate-200 tabular-nums">{money(r.amount, r.currency)}</td>
-                      <td className="px-4 py-2.5 text-slate-300 max-w-[10rem] truncate">{r.fraudCategory || "—"}</td>
+                      <td className="px-4 py-2.5 text-slate-300 max-w-[14rem]">
+                        <p className="truncate">{r.ruleAlert ? "Raised by AML rules" : r.fraudCategory || "—"}</p>
+                        <RuleChips rules={r.ruleHits} />
+                      </td>
                       <td className="px-4 py-2.5">
                         <CaseStatusChip status={r.case ? r.status : "untriaged"} verdict={r.verdict} />
                       </td>
                       <td className="px-4 py-2.5 text-slate-400 max-w-[10rem] truncate">{r.assignee?.email || "—"}</td>
                       <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap">
-                        {timeAgo(queue === "untriaged" ? r.timestamp : r.closedAt || r.updatedAt)}
+                        {timeAgo(queue === "untriaged" || queue === "worklist" ? r.timestamp : r.closedAt || r.updatedAt)}
                       </td>
                     </tr>
                   );
@@ -455,7 +654,7 @@ export default function CasesPage() {
           </div>
         )}
 
-        {data?.total > PAGE && (
+        {queue !== "worklist" && sameView && data?.total > PAGE && (
           <div className="px-4 py-2.5 border-t border-slate-700 flex items-center justify-between text-xs text-slate-500">
             <span>
               {nf((page - 1) * PAGE + 1)}–{nf(Math.min(page * PAGE, data.total))} of {nf(data.total)}

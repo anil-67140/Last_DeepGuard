@@ -41,6 +41,9 @@ function snapshot(tx, fileName) {
     riskScore: tx.riskScore,
     riskLevel: tx.riskLevel,
     fraudCategory: tx.fraudCategory,
+    priority: tx.priority,
+    ruleHits: tx.ruleHits,
+    ruleAlert: tx.ruleAlert || undefined,
   };
 }
 
@@ -271,6 +274,8 @@ async function buildSar(jobId, transactionId, req) {
       riskScore: tx.riskScore,
       riskLevel: tx.riskLevel,
       typology: tx.fraudCategory,
+      priority: tx.priority ?? null,
+      ruleHits: tx.ruleHits || [],
       anomalyScore: tx.autoencoderScore,
       reasons,
     },
@@ -298,6 +303,12 @@ async function buildSar(jobId, transactionId, req) {
   lines.push("");
   lines.push("3. WHY IT WAS FLAGGED");
   lines.push(`   DeepGuard risk score ${tx.riskScore}/100 (${tx.riskLevel}). Suspected typology: ${tx.fraudCategory || "n/a"}.`);
+  if (tx.priority) lines.push(`   Triage priority: P${4 - tx.priority}${tx.ruleAlert ? " (raised by AML rules; the model alone scored it Medium)" : ""}.`);
+  if (tx.ruleHits?.length) {
+    const { RULES } = require("../config/triage");
+    lines.push("   AML scenario rules matched:");
+    tx.ruleHits.forEach((r) => lines.push(`   - ${RULES[r]?.label || r}: ${RULES[r]?.desc || ""}`));
+  }
   if (reasons.length) {
     lines.push("   Main factors that raised the risk (SHAP explanation of the model's decision):");
     reasons.forEach((x, i) => lines.push(`   ${i + 1}) ${x.label}${x.desc ? ` — ${x.desc}` : ""}`));
@@ -336,12 +347,12 @@ async function buildSar(jobId, transactionId, req) {
 
 // ── summary for the Cases page / model-performance feedback ──────────────────
 // jobIds: null = every analysis, else only these (an auditor's own)
-async function summary(userId, jobIds = null) {
+async function summary(userId, jobIds = null, { untriaged: untriagedQuery } = {}) {
   const scope = jobIds ? { jobId: { $in: jobIds } } : {};
-  const [byStatus, byVerdict, untriaged, mine, closeTimes, byCategory, scoreBands] = await Promise.all([
+  const [byStatus, byVerdict, untriaged, mine, closeTimes, byCategory, scoreBands, byPriority, byRule] = await Promise.all([
     Case.aggregate([{ $match: scope }, { $group: { _id: "$status", n: { $sum: 1 } } }]),
     Case.aggregate([{ $match: { verdict: { $ne: null }, ...scope } }, { $group: { _id: "$verdict", n: { $sum: 1 } } }]),
-    Transaction.countDocuments({ isFraud: true, reviewStatus: null, ...scope }),
+    Transaction.countDocuments(untriagedQuery || { isFraud: true, reviewStatus: null, ...scope }),
     Case.countDocuments({ "assignee.id": userId, status: { $ne: "closed" }, ...scope }),
     Case.aggregate([
       { $match: { closedAt: { $ne: null }, ...scope } },
@@ -365,7 +376,26 @@ async function summary(userId, jobIds = null) {
         },
       },
     ]),
+    // feedback per triage priority and per AML rule: is P1 really more precise than P2, which rules are worth it?
+    Case.aggregate([
+      { $match: { verdict: { $ne: null }, ...scope } },
+      { $group: { _id: { p: "$priority", v: "$verdict" }, n: { $sum: 1 } } },
+    ]),
+    Case.aggregate([
+      { $match: { verdict: { $ne: null }, "ruleHits.0": { $exists: true }, ...scope } },
+      { $unwind: "$ruleHits" },
+      { $group: { _id: { r: "$ruleHits", v: "$verdict" }, n: { $sum: 1 } } },
+    ]),
   ]);
+  const fb = (rows, key, label) => {
+    const m = {};
+    for (const x of rows) {
+      const k = x._id[key] ?? "none";
+      m[k] = m[k] || { [label]: k, confirmed: 0, falsePositive: 0 };
+      m[k][x._id.v === "confirmed_fraud" ? "confirmed" : "falsePositive"] += x.n;
+    }
+    return Object.values(m).map((x) => ({ ...x, precision: x.confirmed / Math.max(x.confirmed + x.falsePositive, 1) }));
+  };
   const st = Object.fromEntries(byStatus.map((x) => [x._id, x.n]));
   const vd = Object.fromEntries(byVerdict.map((x) => [x._id, x.n]));
   const confirmed = vd.confirmed_fraud || 0;
@@ -404,6 +434,8 @@ async function summary(userId, jobIds = null) {
           falsePositive: b.falsePositive,
           precision: b.confirmed / Math.max(b.confirmed + b.falsePositive, 1),
         })),
+      byPriority: fb(byPriority, "p", "priority").sort((a, b) => (b.priority === "none" ? -1 : b.priority) - (a.priority === "none" ? -1 : a.priority)),
+      byRule: fb(byRule, "r", "rule"),
     },
   };
 }

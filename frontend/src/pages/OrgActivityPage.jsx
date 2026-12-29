@@ -22,6 +22,10 @@ const ACTIONS = {
   labels_exported: "Exported case decisions",
   threshold_changed: "Changed the alert threshold",
   weights_changed: "Changed the model weights",
+  triage_settings_changed: "Changed the alert triage settings",
+  triage_reapplied: "Re-applied the alert triage",
+  suppression_added: "Suppressed an account's alerts",
+  suppression_removed: "Removed a suppression",
 };
 const weightsText = (w) =>
   w === "platform"

@@ -1,0 +1,280 @@
+// End-to-end test of alert triage: AML rules, P1/P2/P3 priorities, the capacity worklist, the per-account view,
+// suppressions and the settings governance. Needs the same running stack as smoke.js (fake Supabase, backend, engine).
+//   node tests/e2e/triage.js
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+const API = process.env.API_URL || "http://127.0.0.1:4000/api";
+const AUTH = process.env.FAKE_SUPABASE_URL || "http://127.0.0.1:54321";
+const PASS = "password123";
+const results = [];
+const ok = (name, cond, extra = "") => {
+  results.push(!!cond);
+  console.log(`${cond ? "PASS" : "FAIL"} ${name}${extra ? `  — ${extra}` : ""}`);
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stamp = Date.now().toString(36);
+
+async function token(email) {
+  const r = await fetch(`${AUTH}/auth/v1/token?grant_type=password`, { method: "POST", body: JSON.stringify({ email, password: PASS }) });
+  return (await r.json()).access_token;
+}
+async function call(t, p, opt = {}) {
+  const headers = { Authorization: `Bearer ${t}` };
+  if (opt.json) {
+    headers["Content-Type"] = "application/json";
+    opt.body = JSON.stringify(opt.json);
+  }
+  const r = await fetch(API + p, { ...opt, headers });
+  const ct = r.headers.get("content-type") || "";
+  return { status: r.status, body: ct.includes("json") ? await r.json() : await r.text() };
+}
+async function upload(t, file) {
+  const fd = new FormData();
+  fd.append("file", new Blob([fs.readFileSync(file)]), path.basename(file));
+  return call(t, "/upload", { method: "POST", body: fd });
+}
+// every transaction of an analysis (the API pages by at most 200)
+async function allRows(t, jobId) {
+  const out = [];
+  for (let page = 1; page < 1000; page++) {
+    const x = (await call(t, `/analysis/job/${jobId}?page=${page}&limit=200`)).body;
+    out.push(...(x.transactions || []));
+    if (!x.transactions?.length || out.length >= x.total) break;
+  }
+  return out;
+}
+async function waitJob(t, id, max = 300000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < max) {
+    const r = await call(t, `/upload/jobs/${id}`);
+    if (["completed", "failed"].includes(r.body.status)) return r.body;
+    await sleep(1000);
+  }
+  return null;
+}
+function finish() {
+  const passed = results.filter(Boolean).length;
+  console.log(`\n${passed} / ${results.length} passed`);
+  process.exit(passed === results.length ? 0 : 1);
+}
+
+// ── a file with one textbook example of every AML scenario, inside ordinary background traffic ──
+let seed = 11;
+const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+const acct = (p) => `${p}${stamp.slice(-4).toUpperCase()}`.padEnd(9, "0").slice(0, 9);
+const A = {
+  struct: acct("5A"), fanOut: acct("F0"), fanIn: acct("F1"), rtA: acct("A1"), rtB: acct("B1"),
+  passIn: acct("C1"), pass: acct("C2"), passOut: acct("C3"),
+};
+const t0 = Date.UTC(2022, 8, 5, 8, 0);
+const ts = (min) => {
+  const d = new Date(t0 + min * 60000);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}/${p(d.getUTCMonth() + 1)}/${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+};
+const rows = [];
+const row = (min, from, to, amt, fmt = "Wire", cur = "US Dollar") => rows.push([min, `${ts(min)},12,${from},34,${to},${amt},${cur},${amt},${cur},${fmt},0`]);
+// background: 3000 random transfers among 600 accounts over 4 days
+const bg = Array.from({ length: 600 }, (_, i) => `9${(0x1000000 + i * 7919).toString(16).toUpperCase()}`.slice(0, 9));
+for (let i = 0; i < 3000; i++) row(Math.floor(rnd() * 4 * 1440), bg[Math.floor(rnd() * 600)], bg[Math.floor(rnd() * 600)], Math.round(Math.exp(6 + 2 * rnd()) * 100) / 100, ["ACH", "Cheque", "Credit Card", "Wire"][Math.floor(rnd() * 4)]);
+// STRUCTURING: 4 payments just below 10,000 within a few hours
+for (let i = 0; i < 4; i++) row(60 + i * 45, A.struct, bg[i], 9400 + i * 150, "Cash");
+// FAN_OUT: one account pays 7 different accounts in a day
+for (let i = 0; i < 7; i++) row(120 + i * 30, A.fanOut, bg[100 + i], 2500 + i * 10);
+// FAN_IN: 7 different accounts pay one account in a day
+for (let i = 0; i < 7; i++) row(200 + i * 30, bg[200 + i], A.fanIn, 1800 + i * 10);
+// ROUND_TRIP: A → B, then B → A
+row(300, A.rtA, A.rtB, 25000);
+row(900, A.rtB, A.rtA, 24800);
+// PASS_THROUGH: 50,000 in, 49,000 out the same day
+row(400, A.passIn, A.pass, 50000);
+row(520, A.pass, A.passOut, 49000);
+rows.sort((a, b) => a[0] - b[0]);
+const csv = path.join(os.tmpdir(), `deepguard-triage-${stamp}.csv`);
+fs.writeFileSync(
+  csv,
+  ["Timestamp,From Bank,Account,To Bank,Account,Amount Received,Receiving Currency,Amount Paid,Payment Currency,Payment Format,Is Laundering", ...rows.map((r) => r[1])].join("\n") + "\n",
+);
+
+(async () => {
+  const admin = await token("admin@test.dev");
+  const auditor = await token("auditor@test.dev");
+  const analyst = await token("analyst@test.dev");
+  const boss = await token("boss@test.dev");
+
+  // ── settings and their governance
+  let r = await call(analyst, "/triage/settings");
+  ok("every role can read the triage settings", r.status === 200 && r.body.settings?.dailyCapacity > 0 && !!r.body.rules?.STRUCTURING);
+  const before = r.body.settings;
+  r = await call(analyst, "/triage/settings", { method: "PUT", json: { dailyCapacity: 10, reason: "trying" } });
+  ok("an analyst cannot change them (403)", r.status === 403);
+  r = await call(auditor, "/triage/settings", { method: "PUT", json: { dailyCapacity: 10, reason: "trying" } });
+  ok("an auditor cannot change them (403)", r.status === 403);
+  r = await call(admin, "/triage/settings", { method: "PUT", json: { dailyCapacity: 10 } });
+  ok("a change without a reason is refused (400)", r.status === 400);
+  r = await call(admin, "/triage/settings", { method: "PUT", json: { dailyCapacity: -3, reason: "test run" } });
+  ok("an invalid capacity is refused (400)", r.status === 400, r.body.error);
+  r = await call(admin, "/triage/settings", { method: "PUT", json: { rules: { NOPE: { enabled: true } }, reason: "test run" } });
+  ok("an unknown rule is refused (400)", r.status === 400);
+  r = await call(admin, "/triage/settings", {
+    method: "PUT",
+    json: { dailyCapacity: 6, windowHours: 24, reason: "e2e: small capacity to test the worklist", rules: { STRUCTURING: { limit: 10000, band: 0.1, minCount: 3 } } },
+  });
+  ok("the admin changes capacity with a reason", r.status === 200 && r.body.settings.dailyCapacity === 6);
+  const logs = (await call(admin, "/admin/audit?limit=20")).body;
+  const logRows = logs.entries || logs.logs || logs;
+  ok("the change is in the audit log", Array.isArray(logRows) && logRows.some((l) => l.action === "triage_settings_changed"));
+
+  // ── an analysis with one example of every scenario
+  r = await upload(auditor, csv);
+  ok("the scenario file uploads", r.status === 202, JSON.stringify(r.body).slice(0, 80));
+  const job = await waitJob(auditor, r.body.jobId);
+  ok("its analysis completes", job?.status === "completed");
+  if (!job || job.status !== "completed") return finish();
+  const jobId = job.jobId;
+  ok("the job records the triage result", !!job.triage && job.triage.ruleHits && !job.triage.error, JSON.stringify(job.triage || {}).slice(0, 160));
+
+  const all = await allRows(admin, jobId);
+  ok("all transactions of the analysis were read", all.length === job.totalTransactions, `${all.length} of ${job.totalTransactions}`);
+  const hit = (from, to, code) => all.some((t) => t.account === from && (!to || t.toAccount === to) && (t.ruleHits || []).includes(code));
+  ok("STRUCTURING: payments just under the limit are caught", hit(A.struct, null, "STRUCTURING"));
+  ok("FAN_OUT: one account paying 7 others is caught", hit(A.fanOut, null, "FAN_OUT"));
+  ok("FAN_IN: 7 accounts paying one is caught", all.some((t) => t.toAccount === A.fanIn && (t.ruleHits || []).includes("FAN_IN")));
+  ok("ROUND_TRIP: A → B → A is caught (both legs)", hit(A.rtA, A.rtB, "ROUND_TRIP") && hit(A.rtB, A.rtA, "ROUND_TRIP"));
+  ok("PASS_THROUGH: money out ≈ money in is caught", hit(A.pass, A.passOut, "PASS_THROUGH"));
+  ok("…but the money coming in is not marked as pass-through", !hit(A.passIn, A.pass, "PASS_THROUGH"));
+  const quiet = all.filter((t) => !t.ruleHits?.length).length;
+  ok("most ordinary transfers match no rule", quiet > all.length * 0.5, `${quiet} of ${all.length} match none`);
+  ok("the model's decision is unchanged (rules never set isFraud)", all.filter((t) => t.isFraud).length === job.flaggedCount);
+
+  // priorities follow the policy
+  const s = (await call(admin, "/triage/settings")).body.settings;
+  const bad = all.filter((t) => {
+    const rules = (t.ruleHits || []).length;
+    if (t.isFraud) return t.priority !== (t.riskScore >= s.escalateScore || rules >= 2 ? 3 : 2);
+    if (t.riskLevel === "Medium") return t.priority !== (rules ? 2 : 1) || !!t.ruleAlert !== rules > 0;
+    return t.priority !== undefined || t.ruleAlert;
+  });
+  ok("every transaction has the priority the policy gives it", bad.length === 0, bad.slice(0, 2).map((t) => `${t.transactionId}:${t.riskLevel}/${t.priority}`).join(" "));
+
+  // ── the queue: model alerts + rule alerts, most urgent first
+  r = await call(admin, `/cases?queue=untriaged&jobId=${jobId}&limit=100`);
+  const queue = r.body.items || [];
+  const expected = all.filter((t) => t.isFraud || t.ruleAlert).length;
+  ok("the queue holds the model alerts plus the rule alerts", r.body.total === expected, `queue ${r.body.total}, expected ${expected}`);
+  const sorted = queue.every((x, i) => i === 0 || (queue[i - 1].priority || 0) > (x.priority || 0) || ((queue[i - 1].priority || 0) === (x.priority || 0) && queue[i - 1].riskScore >= x.riskScore));
+  ok("…sorted P1 first, then by score", sorted);
+  ok("…and each row carries its priority and rules", queue.every((x) => [2, 3].includes(x.priority) && Array.isArray(x.ruleHits ?? [])));
+
+  // ── the worklist respects the team's capacity and never drops a P1
+  r = await call(admin, "/cases/worklist");
+  const w = r.body;
+  ok("worklist answers", r.status === 200 && Array.isArray(w.items), JSON.stringify({ ...w, items: undefined }).slice(0, 200));
+  const p1 = w.items.filter((x) => x.priority === 3).length;
+  ok("every P1 alert is on today's list", p1 === Math.min(w.p1Total, 500));
+  ok("the list is no longer than the remaining capacity (unless P1s need more)", w.shown <= Math.max(w.remainingToday, p1));
+  ok("everything else is counted as backlog, nothing is lost", w.shown + w.backlog === w.total);
+
+  // ── one investigation per account
+  r = await call(admin, "/cases/accounts?limit=100");
+  ok("alerts grouped per sender account", r.status === 200 && r.body.items.length > 0 && r.body.items.every((a) => a.alerts >= 1 && a.account));
+  const grouped = r.body.items.reduce((n, a) => n + a.alerts, 0);
+  const openAlerts = (await call(admin, "/cases?queue=untriaged&limit=1")).body.total;
+  ok("fewer accounts than alerts to look at", r.body.total <= openAlerts, `${r.body.total} accounts for ${openAlerts}+ alerts (${grouped} in the first page)`);
+  const firstAcct = r.body.items[0].account;
+  r = await call(admin, `/cases?queue=untriaged&account=${encodeURIComponent(firstAcct)}&limit=100`);
+  ok("an account's alerts can be listed together (for one bulk decision)", r.status === 200 && r.body.items.every((x) => x.account === firstAcct));
+
+  // ── an auditor works on their own uploads only; a superadmin viewing the organization only reads
+  const adminUp = await upload(admin, csv);
+  const adminJob = (await waitJob(admin, adminUp.body.jobId))?.jobId;
+  const jobsSeen = async (t) => {
+    const [wl, ac, q] = await Promise.all([call(t, "/cases/worklist"), call(t, "/cases/accounts?limit=100"), call(t, "/cases?queue=untriaged&limit=100")]);
+    return { worklist: wl.body.items.map((x) => x.jobId), accounts: ac.body.items.flatMap((x) => x.jobs), queue: q.body.items.map((x) => x.jobId) };
+  };
+  const [seenAdmin, seenAuditor] = [await jobsSeen(admin), await jobsSeen(auditor)];
+  ok("the admin sees the alerts of both files", !!adminJob && [adminJob, jobId].every((j) => seenAdmin.accounts.includes(j)));
+  for (const k of Object.keys(seenAuditor)) ok(`the auditor's ${k} never shows the admin's file`, seenAuditor[k].length > 0 && !seenAuditor[k].includes(adminJob));
+  const orgId = (await call(admin, "/auth/me")).body.organization.id;
+  const view = (p, method = "GET", body) => fetch(API + p, { method, headers: { Authorization: `Bearer ${boss}`, "X-View-Org": orgId, "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+  ok("a superadmin viewing the organization sees its worklist", (await view("/cases/worklist")).status === 200);
+  ok("…but cannot change its triage settings (403)", (await view("/triage/settings", "PUT", { dailyCapacity: 9, reason: "viewing only" })).status === 403);
+
+  // ── suppressions: hide a known-good pattern, never a P1
+  const p2alert = queue.find((x) => x.priority === 2);
+  const p1alert = queue.find((x) => x.priority === 3);
+  if (p2alert) {
+    r = await call(auditor, "/triage/suppressions", { method: "POST", json: { account: p2alert.account, reason: "trying", days: 30 } });
+    ok("an auditor cannot add a suppression (403)", r.status === 403);
+    r = await call(admin, "/triage/suppressions", { method: "POST", json: { account: p2alert.account, days: 30 } });
+    ok("a suppression needs a reason (400)", r.status === 400);
+    r = await call(admin, "/triage/suppressions", { method: "POST", json: { account: p2alert.account, reason: "x", days: 400 } });
+    ok("a suppression cannot last longer than 180 days (400)", r.status === 400);
+    r = await call(admin, "/triage/suppressions", { method: "POST", json: { account: p2alert.account, reason: "e2e: vetted payroll account", days: 30 } });
+    ok("the admin suppresses a vetted account", r.status === 201 && r.body.active);
+    const suppId = r.body.id;
+    r = await call(admin, `/cases?queue=untriaged&account=${encodeURIComponent(p2alert.account)}&limit=100`);
+    ok("its P2 alerts leave the queue at once", r.body.items.every((x) => x.priority === 3), `${r.body.items.length} left`);
+    // another organization cannot see or remove it
+    const org = (await call(boss, "/platform/organizations", { method: "POST", json: { name: `Triage Bank ${stamp}`, admin: { email: `triage-admin-${stamp}@test.dev`, password: PASS } } })).body;
+    const other = await token(`triage-admin-${stamp}@test.dev`);
+    r = await call(other, "/triage/suppressions");
+    ok("another organization does not see the suppression", r.status === 200 && !r.body.some((x) => x.id === suppId));
+    r = await call(other, `/triage/suppressions/${suppId}`, { method: "DELETE" });
+    ok("…and cannot remove it (404)", r.status === 404);
+    r = await call(other, "/triage/settings");
+    ok("…and has its own default settings", r.status === 200 && r.body.settings.dailyCapacity === 50); // the default
+    r = await call(admin, `/triage/suppressions/${suppId}`, { method: "DELETE" });
+    ok("the admin removes the suppression", r.status === 200);
+    r = await call(admin, `/cases?queue=untriaged&account=${encodeURIComponent(p2alert.account)}&limit=100`);
+    ok("…and the alerts are back", r.body.items.some((x) => x.priority === 2));
+    if (org?.orgId) await call(boss, `/platform/organizations/${org.orgId}`, { method: "DELETE" });
+  } else ok("there is a P2 alert to suppress", false);
+  if (p1alert) {
+    r = await call(admin, "/triage/suppressions", { method: "POST", json: { account: p1alert.account, reason: "e2e: try to hide a P1", days: 1 } });
+    const id = r.body.id;
+    r = await call(admin, `/cases?queue=untriaged&account=${encodeURIComponent(p1alert.account)}&priority=3&limit=100`);
+    ok("a suppression never hides a P1 alert", r.body.items.some((x) => x.transactionId === p1alert.transactionId));
+    await call(admin, `/triage/suppressions/${id}`, { method: "DELETE" });
+  }
+
+  // ── a reviewed P1 shows up in the feedback per priority; a SAR mentions rules
+  const target = p1alert || p2alert;
+  r = await call(auditor, `/cases/${target.jobId}/${target.transactionId}`, { method: "PATCH", json: { verdict: "confirmed_fraud", note: "e2e triage check" } });
+  ok("an auditor closes an alert as confirmed fraud", r.status === 200 && r.body.case?.priority === target.priority);
+  r = await call(admin, "/cases/summary");
+  ok("feedback is reported per priority", Array.isArray(r.body.feedback?.byPriority) && r.body.feedback.byPriority.some((x) => x.priority === target.priority && x.confirmed >= 1));
+  const ruled = queue.find((x) => x.ruleHits?.length);
+  if (ruled) {
+    r = await call(auditor, `/cases/${ruled.jobId}/${ruled.transactionId}/sar`);
+    ok("the SAR draft names the AML rules that matched", r.status === 200 && r.body.text.includes("AML scenario rules matched"));
+  }
+
+  // ── turning a rule off and re-applying changes the result
+  r = await call(admin, "/triage/settings", { method: "PUT", json: { rules: { STRUCTURING: { enabled: false } }, reason: "e2e: switch structuring off" } });
+  r = await call(admin, "/triage/reapply", { method: "POST" });
+  ok("re-applying the rules to existing analyses starts", r.status === 202 && r.body.total >= 1);
+  for (let i = 0; i < 120; i++) {
+    const st = (await call(admin, "/triage/reapply")).body;
+    if (st?.finishedAt) break;
+    await sleep(1000);
+  }
+  const after = await allRows(admin, jobId);
+  ok("with STRUCTURING switched off, nothing is marked as structuring", after.length > 0 && !after.some((t) => (t.ruleHits || []).includes("STRUCTURING")));
+  ok("…while the other rules still work", after.some((t) => (t.ruleHits || []).includes("FAN_OUT")));
+  // restore the defaults for other test runs
+  await call(admin, "/triage/settings", { method: "PUT", json: { ...before, reason: "e2e: restore settings" } });
+  await call(admin, "/triage/reapply", { method: "POST" });
+  for (let i = 0; i < 120; i++) {
+    const st = (await call(admin, "/triage/reapply")).body;
+    if (st?.finishedAt) break;
+    await sleep(1000);
+  }
+  fs.rmSync(csv, { force: true });
+  finish();
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

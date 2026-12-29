@@ -32,6 +32,7 @@ const JobSchema = new mongoose.Schema(
     // Small pre-computed roll-up (risk levels, typologies, score histogram, top alerts) written when the job finishes,
     // so the dashboard never has to scan the Transaction collection. See services/jobSummary.service.js.
     summary: { type: mongoose.Schema.Types.Mixed },
+    triage: { type: mongoose.Schema.Types.Mixed }, // AML rule hits and P1/P2/P3 counts (services/triage.service.js)
     // Where the time went (parse / engine / database wait …) — also logged to the console per job.
     timings: { type: mongoose.Schema.Types.Mixed },
     reportUrl: { type: String },

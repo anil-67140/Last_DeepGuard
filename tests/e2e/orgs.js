@@ -344,7 +344,11 @@ function finish() {
   r = await call(aAdmin, "/admin/model-config", { method: "PATCH", json: {} });
   ok("org admin cannot change the shared model settings (403)", r.status === 403);
   r = await call(boss, "/admin/model-config", { method: "PATCH", json: {} });
+  ok("a model change without a written reason is refused (400)", r.status === 400, `got ${r.status}`);
+  r = await call(boss, "/admin/model-config", { method: "PATCH", json: { reason: "isolation test: no-op change" } });
   ok("superadmin can change them", r.status === 200, `got ${r.status}`);
+  r = await call(aAdmin, "/admin/model-config/history");
+  ok("the change and its reason are in the model change history", r.status === 200 && r.body[0]?.reason === "isolation test: no-op change" && !!r.body[0].at, JSON.stringify(r.body[0] || {}).slice(0, 120));
   r = await call(aAdmin, "/admin/backups");
   ok("org admin cannot list backups (403)", r.status === 403);
 

@@ -182,11 +182,11 @@ async function waitJob(t, id, max = 300000) {
   const byCost = { ensemble_threshold: 0.0037, threshold_costs: { alert: 1, missed: 100 } };
   r = await call(admin, "/admin/model-config", { method: "PATCH", json: byCost });
   ok("organization admin cannot apply a threshold (403)", r.status === 403);
-  r = await call(boss, "/admin/model-config", { method: "PATCH", json: byCost });
+  r = await call(boss, "/admin/model-config", { method: "PATCH", json: { ...byCost, reason: "smoke test: threshold by cost" } });
   ok("superadmin applies a threshold by cost", r.status === 200 && r.body.threshold_costs?.missed === 100);
-  r = await call(boss, "/admin/model-config", { method: "PATCH", json: { ensemble_threshold: 0.0037, threshold_costs: { alert: 0, missed: 1 } } });
+  r = await call(boss, "/admin/model-config", { method: "PATCH", json: { ensemble_threshold: 0.0037, threshold_costs: { alert: 0, missed: 1 }, reason: "smoke test: invalid costs" } });
   ok("a zero cost is refused", r.status === 422);
-  r = await call(boss, "/admin/model-config", { method: "PATCH", json: { ensemble_threshold: before.ensemble_threshold, ...(before.threshold_costs ? { threshold_costs: before.threshold_costs } : {}) } });
+  r = await call(boss, "/admin/model-config", { method: "PATCH", json: { reason: "smoke test: restore", ensemble_threshold: before.ensemble_threshold, ...(before.threshold_costs ? { threshold_costs: before.threshold_costs } : {}) } });
   ok("threshold put back", r.body.ensemble_threshold === before.ensemble_threshold);
 
   // ── backup + restore

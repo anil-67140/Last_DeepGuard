@@ -22,6 +22,9 @@ const OrganizationSchema = new mongoose.Schema(
     // its own model weights, e.g. { value: { xgboost: 0.8, autoencoder: 0.2 } }; unset = the platform's
     modelWeights: { type: mongoose.Schema.Types.Mixed },
     legacyMigratedAt: { type: Date }, // set once the users that existed before organizations were moved in
+    // alert-triage settings of this organization (team capacity, escalation cut-off, AML rule parameters);
+    // missing keys fall back to config/triage.js DEFAULTS
+    triage: { type: mongoose.Schema.Types.Mixed },
   },
   { timestamps: true, versionKey: false },
 );

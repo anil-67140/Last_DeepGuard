@@ -283,6 +283,34 @@ All case actions are written to the audit log and included in backups. The alert
 
 ---
 
+## 🚦 Alert triage: from thousands of alerts to a list a team can finish
+
+A bank does not fail a fraud system because the model is weak; it fails it when the alerts cannot be worked. On
+the test period the model raises ~1,300 alerts at its validated threshold (0.481, 86% precision). Lowering the threshold
+to catch more fraud multiplies the alerts (80% recall → ~8,800 alerts, 7,200 of them false). So **the threshold stays where
+it was validated**, and the alerts are ranked and grouped instead:
+
+| Step | What happens | Where |
+| --- | --- | --- |
+| **1. Priority** | Every alert gets **P1 Escalate** (score ≥ escalate score, default 90, or the model and two AML rules agree), **P2 Review** (other model alerts, plus Medium-score transfers backed by an AML rule) or **P3 Monitor** (Medium, no rule; not queued). The model's own score and decision are never changed. | `config/triage.js`, `services/triage.service.js` |
+| **2. AML scenario rules** | Five rules a regulator recognises run on every analysis right after scoring: *fan-out*, *fan-in*, *structuring* (payments just under the reporting limit), *round trip* (A→B→A) and *pass-through* (out ≈ in). Each rule hit is stored on the transaction, shown as a chip and written into the SAR draft. 300,000 rows: ~7 s. | `runTriage()` |
+| **3. Today's worklist** | The team's daily capacity (default 50) decides how many alerts are handed out: every P1, then the best P2 up to capacity minus the cases closed today. The rest is counted as backlog, never dropped. The page shows the cut-off score capacity sets today. | `GET /api/cases/worklist`, Cases → *Today's worklist* |
+| **4. By account** | One row per sender account with open alerts (alerts, highest score, amount, receivers, rules). Open an account, *Select all*, and close all its alerts in one decision: an analyst investigates customers, not single transfers. | `GET /api/cases/accounts`, Cases → *By account* |
+| **5. Suppressions** | A vetted, legitimate pattern (payroll, known supplier) can be kept out of the queue for up to 180 days, with a reason. A suppression never hides a P1 alert. | `/api/triage/suppressions`, Admin → *Alert triage* |
+| **6. Governance** | Triage settings need a reason (audit log). Changing the shared model threshold/weights needs a written reason and is kept in a change history with old and new values. | `PUT /api/triage/settings`, `PATCH /api/admin/model-config`, `GET /api/admin/model-config/history` |
+| **7. Feedback** | Verdicts are reported per priority and per rule, so the team sees whether P1 really is more often fraud and which rules earn their alerts; the labels export includes priority and rules for retraining. | `GET /api/cases/summary`, Model performance |
+
+Each organization has its own triage settings and suppressions. After changing them, *Re-apply to earlier analyses*
+recomputes rules and priorities for the organization's earlier analyses. The queue uses its own partial index
+(`triage_queue`, only P1/P2 rows), so the worklist answers in milliseconds on hundreds of thousands of rows.
+End-to-end test: `node tests/e2e/triage.js` (a file with one textbook case of every rule, plus capacity, suppression,
+permissions, isolation between organizations and re-apply checks).
+
+Not done yet, and why: **segment-specific thresholds** (per customer type or channel) need labelled data per segment,
+which the investigator verdicts start to collect; **retraining** from the exported labels is a manual step.
+
+---
+
 ## 📋 FYP Functional Requirements — Coverage
 
 Mapped against the 20 functional requirements of Activity #3.

@@ -208,6 +208,19 @@ export const caseAPI = {
   sar: (jobId, txId) => api.get(`${caseUrl(jobId, txId)}/sar`),
   assignees: (jobId) => api.get("/cases/assignees", { params: { jobId } }),
   exportLabels: () => api.get("/cases/labels/export", { responseType: "blob" }),
+  worklist: () => api.get("/cases/worklist"),
+  accounts: (params) => api.get("/cases/accounts", { params }),
+};
+
+// Alert triage of the organization: team capacity, escalation cut-off, AML rules, suppressions
+export const triageAPI = {
+  settings: () => api.get("/triage/settings"),
+  save: (settings, reason) => api.put("/triage/settings", { ...settings, reason }),
+  reapply: () => api.post("/triage/reapply"),
+  reapplyStatus: () => api.get("/triage/reapply"),
+  suppressions: () => api.get("/triage/suppressions"),
+  addSuppression: (payload) => api.post("/triage/suppressions", payload),
+  removeSuppression: (id) => api.delete(`/triage/suppressions/${id}`),
 };
 
 export const accountAPI = {
@@ -226,11 +239,12 @@ export const adminAPI = {
   deleteUser: (userId) => api.delete(`/admin/users/${userId}`),
   // FR-14: Manage AI Models
   getModelConfig: () => api.get("/admin/model-config"),
-  updateModelConfig: (payload) => api.patch("/admin/model-config", payload),
+  updateModelConfig: (payload, reason) => api.patch("/admin/model-config", { ...payload, reason }),
   // the organization's own threshold: { ensemble_threshold, threshold_costs? } or { use_platform: true }
   updateOrgThreshold: (payload) => api.patch("/admin/threshold", payload),
   // …and model weights: { ensemble_weights } or { use_platform: true }
   updateOrgWeights: (payload) => api.patch("/admin/weights", payload),
+  getModelHistory: () => api.get("/admin/model-config/history"),
   // FR-15: System Logs
   getLogs: (params) => api.get("/admin/logs", { params }),
   // FR-18: Bulk Processing Queue
