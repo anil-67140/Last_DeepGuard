@@ -303,7 +303,7 @@ async function buildSar(jobId, transactionId, req) {
   lines.push("");
   lines.push("3. WHY IT WAS FLAGGED");
   lines.push(`   DeepGuard risk score ${tx.riskScore}/100 (${tx.riskLevel}). Suspected typology: ${tx.fraudCategory || "n/a"}.`);
-  if (tx.priority) lines.push(`   Triage priority: P${4 - tx.priority}${tx.ruleAlert ? " (raised by AML rules; the model alone scored it Medium)" : ""}.`);
+  if (tx.priority) lines.push(`   Triage priority: P${4 - tx.priority}${tx.ruleAlert ? ` (raised by AML rules; the model alone scored it ${tx.riskLevel})` : ""}.`);
   if (tx.ruleHits?.length) {
     const { RULES } = require("../config/triage");
     lines.push("   AML scenario rules matched:");

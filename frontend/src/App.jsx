@@ -20,6 +20,7 @@ const {
   AdminPage,
   CasesPage,
   AccountPage,
+  AccountsPage,
   PlatformPage,
   OrgActivityPage,
   NoOrganizationPage,
@@ -175,6 +176,7 @@ export default function App() {
           <Route path="analysis/:jobId" element={<ProtectedRoute org><AnalysisPage /></ProtectedRoute>} />
           <Route path="graph/:transactionId" element={<ProtectedRoute org><GraphPage /></ProtectedRoute>} />
           <Route path="cases" element={<ProtectedRoute org><CasesPage /></ProtectedRoute>} />
+          <Route path="accounts" element={<ProtectedRoute org><AccountsPage /></ProtectedRoute>} />
           <Route path="accounts/:account" element={<ProtectedRoute org><AccountPage /></ProtectedRoute>} />
           <Route path="reports" element={<ProtectedRoute org><ReportsPage /></ProtectedRoute>} />
           <Route path="performance" element={<ProtectedRoute org><PerformancePage /></ProtectedRoute>} />

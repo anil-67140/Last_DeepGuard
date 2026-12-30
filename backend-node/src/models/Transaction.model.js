@@ -41,7 +41,7 @@ const TransactionSchema = new mongoose.Schema(
     reviewVerdict: { type: String },
 
     // Alert triage (services/triage.service.js), written after the model has scored the whole analysis.
-    // ruleHits: AML scenario rules this transfer matched (FAN_OUT, FAN_IN, STRUCTURING, ROUND_TRIP, PASS_THROUGH).
+    // ruleHits: AML scenario rules this transfer matched (FAN_OUT, FAN_IN, STRUCTURING, ROUND_TRIP, CYCLE, PASS_THROUGH).
     //   default undefined (not []) so the millions of rows that match nothing store no extra field.
     ruleHits: { type: [String], default: undefined },
     // ruleAlert: the model alone did not flag it (Medium score), but AML rules did → it goes to the alert queue too

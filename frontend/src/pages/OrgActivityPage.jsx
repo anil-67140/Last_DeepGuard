@@ -5,36 +5,9 @@ import { ArrowLeft, Download, Eye, Loader2 } from "lucide-react";
 import { platformAPI, reportAPI, openOrgView, saveBlob } from "../utils/api";
 import { PageHeader, LoadError, MiniStat, Segmented, SkeletonStats, SkeletonTable, timeAgo, nf } from "../components/ui";
 import { StatusChip } from "./PlatformPage";
-import { scoreText } from "../utils/costThreshold";
+import { actionDetails, actionLabel } from "../utils/auditLabels";
 
 /** One organization's work, for the superadmin: files with results, people, and what was done. Never two at once. */
-const ACTIONS = {
-  file_upload: "Uploaded a file",
-  report_generated: "Made a PDF report",
-  report_verified: "Verified a report",
-  data_exported: "Exported data",
-  user_created: "Added a user",
-  user_role_changed: "Changed a user's role",
-  user_deleted: "Removed a user",
-  case_updated: "Updated a case",
-  case_bulk_updated: "Updated several cases",
-  sar_drafted: "Drafted a SAR",
-  labels_exported: "Exported case decisions",
-  threshold_changed: "Changed the alert threshold",
-  weights_changed: "Changed the model weights",
-  triage_settings_changed: "Changed the alert triage settings",
-  triage_reapplied: "Re-applied the alert triage",
-  suppression_added: "Suppressed an account's alerts",
-  suppression_removed: "Removed a suppression",
-};
-const weightsText = (w) =>
-  w === "platform"
-    ? "platform default"
-    : w &&
-      Object.entries(w)
-        .filter(([, v]) => v > 0)
-        .map(([k, v]) => `${k.replace(/_/g, " ")} ${Math.round(v * 100)}%`)
-        .join(", ");
 const JOB_TONE = { completed: "text-emerald-300", failed: "text-red-300" };
 const ago = (d) => (d ? timeAgo(d) : "—");
 
@@ -224,12 +197,8 @@ export default function OrgActivityPage() {
                       {a.email || "—"}
                       {a.role && <span className="text-slate-500 text-[11px] font-normal"> · {a.role}</span>}
                     </Td>
-                    <Td>{ACTIONS[a.action] || a.action.replace(/_/g, " ")}</Td>
-                    <Td>
-                      {[a.file, a.transactionId && `transaction ${a.transactionId}`, a.person, a.change?.replace(/_/g, " "), a.threshold === "platform" ? "platform default" : a.threshold != null && `${scoreText(a.threshold * 100)} / 100`, weightsText(a.weights)]
-                        .filter(Boolean)
-                        .join(" · ") || "—"}
-                    </Td>
+                    <Td>{actionLabel(a.action)}</Td>
+                    <Td>{actionDetails(a)}</Td>
                   </Row>
                 ))}
               </Table>

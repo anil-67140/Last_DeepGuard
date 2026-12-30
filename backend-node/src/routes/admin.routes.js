@@ -14,6 +14,7 @@ const Transaction = require("../models/Transaction.model");
 const { engineGet } = require("../services/engineInfo");
 const overviewCache = require("../services/overviewCache");
 const { withUploaders } = require("../services/uploaders");
+const { describeActions } = require("../services/auditView");
 
 const AI_ENGINE_URL = process.env.AI_ENGINE_URL || "http://127.0.0.1:8000";
 
@@ -160,6 +161,12 @@ router.get("/audit", authenticate, requirePermission("admin:logs"), async (req, 
       query.action = req.query.action;
     if (typeof req.query.userId === "string" && req.query.userId)
       query.userId = req.query.userId;
+    if (typeof req.query.email === "string" && req.query.email) query.email = req.query.email;
+    // from / to: whole days, both included
+    const day = (v, add = 0) => (/^\d{4}-\d{2}-\d{2}$/.test(v || "") ? new Date(Date.parse(`${v}T00:00:00.000Z`) + add) : null);
+    const [from, to] = [day(req.query.from), day(req.query.to, 86400000)];
+    if (from && !Number.isNaN(+from)) query.at = { $gte: from };
+    if (to && !Number.isNaN(+to)) query.at = { ...query.at, $lt: to };
     const [entries, total] = await Promise.all([
       AuditLog.find(query)
         .sort({ at: -1 })
@@ -168,7 +175,18 @@ router.get("/audit", authenticate, requirePermission("admin:logs"), async (req, 
         .lean(),
       AuditLog.countDocuments(query),
     ]);
-    res.json({ entries, total, page, limit });
+    const info = await describeActions(req.orgId, entries); // file, transaction, person and change in readable form
+    res.json({ entries: entries.map((e, i) => ({ ...e, info: info[i] })), total, page, limit });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// what the audit log can be filtered by: the people and actions that occur in it
+router.get("/audit/filters", authenticate, requirePermission("admin:logs"), async (req, res) => {
+  try {
+    const [emails, actions] = await Promise.all(["email", "action"].map((k) => AuditLog.distinct(k, { orgId: req.orgId })));
+    res.json({ emails: emails.filter(Boolean).sort(), actions: actions.filter(Boolean).sort() });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

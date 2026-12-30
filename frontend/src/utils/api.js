@@ -208,7 +208,7 @@ export const caseAPI = {
   sar: (jobId, txId) => api.get(`${caseUrl(jobId, txId)}/sar`),
   assignees: (jobId) => api.get("/cases/assignees", { params: { jobId } }),
   exportLabels: () => api.get("/cases/labels/export", { responseType: "blob" }),
-  worklist: () => api.get("/cases/worklist"),
+  worklist: (params) => api.get("/cases/worklist", { params }),
   accounts: (params) => api.get("/cases/accounts", { params }),
 };
 
@@ -224,6 +224,7 @@ export const triageAPI = {
 };
 
 export const accountAPI = {
+  list: (params) => api.get("/accounts", { params }), // riskiest accounts first
   profile: (account, jobId) =>
     api.get(`/accounts/${encodeURIComponent(account)}`, { params: { jobId } }),
 };
@@ -247,6 +248,9 @@ export const adminAPI = {
   getModelHistory: () => api.get("/admin/model-config/history"),
   // FR-15: System Logs
   getLogs: (params) => api.get("/admin/logs", { params }),
+  // audit trail: { email, action, from, to, page, limit }
+  getAudit: (params) => api.get("/admin/audit", { params }),
+  getAuditFilters: () => api.get("/admin/audit/filters"),
   // FR-18: Bulk Processing Queue
   getQueueStatus: () => api.get("/admin/queue/status"),
   // FR-20: Data Backup & Recovery

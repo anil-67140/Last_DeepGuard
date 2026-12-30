@@ -32,8 +32,10 @@ import {
   RotateCcw,
   Settings as SettingsIcon,
   Filter,
+  History,
 } from "lucide-react";
 import TriageTab from "./admin/TriageTab";
+import AuditTab from "./admin/AuditTab";
 import { formatDuration, getJobTiming } from "../utils/duration";
 import { breakdownText } from "../components/JobTime";
 import { formatDistanceToNow } from "date-fns";
@@ -47,6 +49,7 @@ const TABS = [
   { id: "models", label: "AI Models", icon: Sliders, permission: "admin:models" },
   { id: "queue", label: "Queue", icon: ListOrdered, permission: "admin:queue" },
   { id: "backups", label: "Backups", icon: Database, permission: "admin:backups" },
+  { id: "audit", label: "Audit log", icon: History, permission: "admin:logs" },
   { id: "logs", label: "System Logs", icon: ScrollText, permission: "admin:logs" },
 ];
 
@@ -136,6 +139,7 @@ export default function AdminPage() {
         {tab === "models" && <ModelsTab />}
         {tab === "queue" && <QueueTab />}
         {tab === "backups" && <BackupsTab />}
+        {tab === "audit" && <AuditTab />}
         {tab === "logs" && <LogsTab />}
       </TabErrorBoundary>
     </div>
@@ -1530,7 +1534,7 @@ function LogsTab() {
     <div className="card-glass">
       <div className="flex items-center justify-between mb-4">
         <h3 className="text-sm font-semibold text-white">
-          System Logs — Upload & Processing Audit Trail
+          System Logs — Uploads & Processing
         </h3>
         <select
           value={statusFilter}

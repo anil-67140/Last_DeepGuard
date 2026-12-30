@@ -66,6 +66,7 @@ const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 214748364
 const acct = (p) => `${p}${stamp.slice(-4).toUpperCase()}`.padEnd(9, "0").slice(0, 9);
 const A = {
   struct: acct("5A"), fanOut: acct("F0"), fanIn: acct("F1"), rtA: acct("A1"), rtB: acct("B1"),
+  cy: ["D1", "D2", "D3", "D4"].map(acct), no: ["E1", "E2", "E3"].map(acct),
   passIn: acct("C1"), pass: acct("C2"), passOut: acct("C3"),
 };
 const t0 = Date.UTC(2022, 8, 5, 8, 0);
@@ -88,6 +89,15 @@ for (let i = 0; i < 7; i++) row(200 + i * 30, bg[200 + i], A.fanIn, 1800 + i * 1
 // ROUND_TRIP: A → B, then B → A
 row(300, A.rtA, A.rtB, 25000);
 row(900, A.rtB, A.rtA, 24800);
+// CYCLE: D1 → D2 → D3 → D4 → D1 over two days, switching to Euro on the way
+row(600, A.cy[0], A.cy[1], 20000);
+row(1500, A.cy[1], A.cy[2], 16500, "Wire", "Euro");
+row(2400, A.cy[2], A.cy[3], 18800);
+row(3300, A.cy[3], A.cy[0], 18000);
+// the same shape, but paid in the wrong order: not a cycle
+row(2700, A.no[0], A.no[1], 7000);
+row(1700, A.no[1], A.no[2], 7000);
+row(700, A.no[2], A.no[0], 7000);
 // PASS_THROUGH: 50,000 in, 49,000 out the same day
 row(400, A.passIn, A.pass, 50000);
 row(520, A.pass, A.passOut, 49000);
@@ -143,6 +153,9 @@ fs.writeFileSync(
   ok("FAN_OUT: one account paying 7 others is caught", hit(A.fanOut, null, "FAN_OUT"));
   ok("FAN_IN: 7 accounts paying one is caught", all.some((t) => t.toAccount === A.fanIn && (t.ruleHits || []).includes("FAN_IN")));
   ok("ROUND_TRIP: A → B → A is caught (both legs)", hit(A.rtA, A.rtB, "ROUND_TRIP") && hit(A.rtB, A.rtA, "ROUND_TRIP"));
+  ok("CYCLE: money going round four accounts is caught (every leg)", A.cy.every((a, i) => hit(a, A.cy[(i + 1) % 4], "CYCLE")));
+  ok("…and is an alert whatever the model's score", all.filter((t) => A.cy.includes(t.account)).every((t) => t.priority >= 2 && (t.isFraud || t.ruleAlert)));
+  ok("…but the same shape in the wrong order is not a cycle", !A.no.some((a) => hit(a, null, "CYCLE")));
   ok("PASS_THROUGH: money out ≈ money in is caught", hit(A.pass, A.passOut, "PASS_THROUGH"));
   ok("…but the money coming in is not marked as pass-through", !hit(A.passIn, A.pass, "PASS_THROUGH"));
   const quiet = all.filter((t) => !t.ruleHits?.length).length;
@@ -154,6 +167,7 @@ fs.writeFileSync(
   const bad = all.filter((t) => {
     const rules = (t.ruleHits || []).length;
     if (t.isFraud) return t.priority !== (t.riskScore >= s.escalateScore || rules >= 2 ? 3 : 2);
+    if ((t.ruleHits || []).includes("CYCLE")) return t.priority !== 2 || !t.ruleAlert;
     if (t.riskLevel === "Medium") return t.priority !== (rules ? 2 : 1) || !!t.ruleAlert !== rules > 0;
     return t.priority !== undefined || t.ruleAlert;
   });
@@ -167,6 +181,16 @@ fs.writeFileSync(
   const sorted = queue.every((x, i) => i === 0 || (queue[i - 1].priority || 0) > (x.priority || 0) || ((queue[i - 1].priority || 0) === (x.priority || 0) && queue[i - 1].riskScore >= x.riskScore));
   ok("…sorted P1 first, then by score", sorted);
   ok("…and each row carries its priority and rules", queue.every((x) => [2, 3].includes(x.priority) && Array.isArray(x.ruleHits ?? [])));
+
+  // ── ordered by expected loss (amount in USD × risk score)
+  for (const path of [`/cases?queue=untriaged&jobId=${jobId}&limit=100&sort=loss`, "/cases/worklist?sort=loss"]) {
+    r = await call(admin, path);
+    const list = r.body.items || [];
+    const groups = path.includes("worklist") ? [list.filter((x) => x.priority === 3), list.filter((x) => x.priority !== 3)] : [list];
+    ok(`largest expected loss first: ${path.split("?")[0]}`, list.length > 1 && groups.every((g) => g.every((x, i) => i === 0 || g[i - 1].expectedLoss >= x.expectedLoss - 1e-6)));
+  }
+  const euro = (await call(admin, `/cases?queue=untriaged&jobId=${jobId}&account=${A.cy[1]}`)).body.items[0];
+  ok("…with other currencies converted to dollars", Math.abs(euro?.expectedLoss - (16500 * 1.1718 * euro?.riskScore) / 100) < 0.01, String(euro?.expectedLoss));
 
   // ── the worklist respects the team's capacity and never drops a P1
   r = await call(admin, "/cases/worklist");
@@ -187,16 +211,28 @@ fs.writeFileSync(
   r = await call(admin, `/cases?queue=untriaged&account=${encodeURIComponent(firstAcct)}&limit=100`);
   ok("an account's alerts can be listed together (for one bulk decision)", r.status === 200 && r.body.items.every((x) => x.account === firstAcct));
 
+  // ── the riskiest accounts
+  r = await call(admin, `/accounts?jobId=${jobId}&limit=100`);
+  const risky = r.body.items || [];
+  ok("accounts are ranked by risk score", r.status === 200 && risky.length > 0 && risky.every((a, i) => a.rank === i + 1 && (i === 0 || risky[i - 1].score >= a.score)));
+  ok("…both sides of every alert are in the list", queue.every((x) => [x.account, x.toAccount].every((a) => risky.some((y) => y.account === a))) || r.body.total > 100);
+  const prof = (await call(admin, `/accounts/${risky[0].account}?jobId=${jobId}`)).body.risk;
+  ok("…and the account's own page shows the same score", prof.score === risky[0].score && prof.level === risky[0].level && prof.total === risky[0].total, `${prof.score} / ${risky[0].score}`);
+  r = await call(admin, `/accounts?jobId=${jobId}&q=${A.cy[0].toLowerCase()}`);
+  ok("an account can be searched", r.body.total === 1 && r.body.items[0].account === A.cy[0] && r.body.items[0].rules.includes("CYCLE"));
+
   // ── an auditor works on their own uploads only; a superadmin viewing the organization only reads
   const adminUp = await upload(admin, csv);
   const adminJob = (await waitJob(admin, adminUp.body.jobId))?.jobId;
   const jobsSeen = async (t) => {
     const [wl, ac, q] = await Promise.all([call(t, "/cases/worklist"), call(t, "/cases/accounts?limit=100"), call(t, "/cases?queue=untriaged&limit=100")]);
-    return { worklist: wl.body.items.map((x) => x.jobId), accounts: ac.body.items.flatMap((x) => x.jobs), queue: q.body.items.map((x) => x.jobId) };
+    const risk = await call(t, "/accounts?limit=1&q=" + A.cy[0]);
+    return { risk: risk.body.items[0]?.total, worklist: wl.body.items.map((x) => x.jobId), accounts: ac.body.items.flatMap((x) => x.jobs), queue: q.body.items.map((x) => x.jobId) };
   };
   const [seenAdmin, seenAuditor] = [await jobsSeen(admin), await jobsSeen(auditor)];
   ok("the admin sees the alerts of both files", !!adminJob && [adminJob, jobId].every((j) => seenAdmin.accounts.includes(j)));
-  for (const k of Object.keys(seenAuditor)) ok(`the auditor's ${k} never shows the admin's file`, seenAuditor[k].length > 0 && !seenAuditor[k].includes(adminJob));
+  ok("account scores count only the files a person may see", seenAuditor.risk === 2 && seenAdmin.risk === 4, `auditor ${seenAuditor.risk}, admin ${seenAdmin.risk}`);
+  for (const k of ["worklist", "accounts", "queue"]) ok(`the auditor's ${k} never shows the admin's file`, seenAuditor[k].length > 0 && !seenAuditor[k].includes(adminJob));
   const orgId = (await call(admin, "/auth/me")).body.organization.id;
   const view = (p, method = "GET", body) => fetch(API + p, { method, headers: { Authorization: `Bearer ${boss}`, "X-View-Org": orgId, "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
   ok("a superadmin viewing the organization sees its worklist", (await view("/cases/worklist")).status === 200);
@@ -224,6 +260,7 @@ fs.writeFileSync(
     ok("another organization does not see the suppression", r.status === 200 && !r.body.some((x) => x.id === suppId));
     r = await call(other, `/triage/suppressions/${suppId}`, { method: "DELETE" });
     ok("…and cannot remove it (404)", r.status === 404);
+    ok("…nor any of its accounts or audit entries", (await call(other, "/accounts")).body.total === 0 && !(await call(other, "/admin/audit/filters")).body.emails.includes("auditor@test.dev"));
     r = await call(other, "/triage/settings");
     ok("…and has its own default settings", r.status === 200 && r.body.settings.dailyCapacity === 50); // the default
     r = await call(admin, `/triage/suppressions/${suppId}`, { method: "DELETE" });
@@ -251,6 +288,18 @@ fs.writeFileSync(
     r = await call(auditor, `/cases/${ruled.jobId}/${ruled.transactionId}/sar`);
     ok("the SAR draft names the AML rules that matched", r.status === 200 && r.body.text.includes("AML scenario rules matched"));
   }
+
+  // ── the audit log page
+  r = await call(admin, "/admin/audit?action=triage_settings_changed&limit=5");
+  ok("the audit log filters by action and says why", r.body.entries.length > 0 && r.body.entries.every((e) => e.action === "triage_settings_changed") && r.body.entries[0].info.reason?.startsWith("e2e"));
+  r = await call(admin, "/admin/audit?action=file_upload&email=auditor@test.dev&limit=5");
+  ok("…by person, with the file name", r.body.entries.length > 0 && r.body.entries.every((e) => e.email === "auditor@test.dev") && r.body.entries[0].info.file?.endsWith(".csv"));
+  const today = new Date().toISOString().slice(0, 10);
+  const [now, old] = [await call(admin, `/admin/audit?from=${today}&to=${today}`), await call(admin, "/admin/audit?to=2020-01-01")];
+  ok("…and by date", now.body.total > 0 && old.body.total === 0);
+  r = await call(admin, "/admin/audit/filters");
+  ok("the filters list people and actions", r.body.emails.includes("auditor@test.dev") && r.body.actions.includes("file_upload"));
+  ok("an auditor and an analyst cannot open the audit log (403)", (await call(auditor, "/admin/audit/filters")).status === 403 && (await call(analyst, "/admin/audit")).status === 403);
 
   // ── turning a rule off and re-applying changes the result
   r = await call(admin, "/triage/settings", { method: "PUT", json: { rules: { STRUCTURING: { enabled: false } }, reason: "e2e: switch structuring off" } });

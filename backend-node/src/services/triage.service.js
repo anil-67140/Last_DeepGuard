@@ -4,11 +4,13 @@ const Job = require("../models/Job.model");
 const Case = require("../models/Case.model");
 const Organization = require("../models/Organization.model");
 const Suppression = require("../models/Suppression.model");
+const { findCycles } = require("./cycles");
+const { toUsd, expectedLossExpr } = require("./money");
 const { RULES, RULE_CODES, PRIORITY, resolve, validate, DEFAULTS } = require("../config/triage");
 
 /**
  * Alert triage (see config/triage.js for the policy):
- *   1. AML scenario rules run over one whole analysis (MongoDB aggregations, nothing leaves the database)
+ *   1. AML scenario rules run over one whole analysis (MongoDB aggregations; CYCLE needs path search: services/cycles.js)
  *   2. every alert gets a priority (P1 escalate / P2 review / P3 monitor)
  *   3. the review queue is read through suppressions and cut to the team's daily capacity (worklist)
  *
@@ -125,6 +127,19 @@ function rulePipelines(jobId, s) {
   return p;
 }
 
+/** _ids of the transfers that are part of a circle of 3+ accounts. */
+async function cycleIds(jobId, { windowHours, maxAccounts, tolerance }) {
+  const edges = [];
+  const cursor = Transaction.collection
+    .find({ jobId }, { projection: { account: 1, toAccount: 1, timestamp: 1, amountPaid: 1, paymentCurrency: 1 } })
+    .batchSize(10000);
+  for await (const t of cursor)
+    if (t.account && t.toAccount && t.account !== t.toAccount && t.timestamp)
+      edges.push({ id: t._id, from: t.account, to: t.toAccount, t: t.timestamp.getTime(), usd: toUsd(t.amountPaid, t.paymentCurrency) });
+  const r = findCycles(edges, { windowMs: windowHours * 3600 * 1000, maxAccounts, tolerance });
+  return { ids: r.hits.map((i) => edges[i].id), cycles: r.cycles };
+}
+
 async function markRule(code, ids) {
   for (let i = 0; i < ids.length; i += CHUNK)
     await Transaction.updateMany({ _id: { $in: ids.slice(i, i + CHUNK) } }, { $addToSet: { ruleHits: code } });
@@ -157,11 +172,19 @@ async function runTriage(jobId, settings, { fresh = false } = {}) {
   const hits = {};
   const timings = { clear: Date.now() - t0 };
   const ruleCount = new Map(); // transaction _id → number of rules it matched
-  for (const [code, pipeline] of Object.entries(rulePipelines(jobId, s))) {
+  const alone = []; // matched by a rule that raises an alert whatever the model's score
+  let cycles = 0;
+  const pipelines = rulePipelines(jobId, s);
+  if (s.rules.CYCLE.enabled) pipelines.CYCLE = null;
+  for (const [code, pipeline] of Object.entries(pipelines)) {
     const tr = Date.now();
-    const ids = [];
+    let ids = [];
+    if (code === "CYCLE") ({ ids, cycles } = await cycleIds(jobId, s.rules.CYCLE));
+    else {
     const cursor = Transaction.aggregate(pipeline).allowDiskUse(true).cursor({ batchSize: 500 });
     for await (const g of cursor) for (const id of g.ids) ids.push(id);
+    }
+    if (RULES[code].raisesAlone) alone.push(...ids);
     hits[code] = ids.length;
     for (const id of ids) ruleCount.set(String(id), (ruleCount.get(String(id)) || 0) + 1);
     if (ids.length) await markRule(code, ids);
@@ -179,6 +202,9 @@ async function runTriage(jobId, settings, { fresh = false } = {}) {
   //   the model said Medium and an AML rule matched → a rule alert in the queue as P2
   await updateIds(anyRule, { isFraud: false, riskLevel: "Medium" }, { $set: { ruleAlert: true, priority: PRIORITY.REVIEW } });
 
+  //   a rule that raises alone: an alert (P2) even when the model scored the transfer Low
+  await updateIds(alone, { isFraud: false }, { $set: { ruleAlert: true, priority: PRIORITY.REVIEW } });
+
   timings.priorities = Date.now() - tp;
   const counts = await Transaction.aggregate([
     { $match: { jobId, priority: { $exists: true } } },
@@ -187,6 +213,7 @@ async function runTriage(jobId, settings, { fresh = false } = {}) {
   const by = Object.fromEntries(counts.map((c) => [c._id, c]));
   const result = {
     ruleHits: hits,
+    cycles, // complete circles found
     p1: by[3]?.n || 0,
     p2: by[2]?.n || 0,
     p3: by[1]?.n || 0,
@@ -276,11 +303,22 @@ const ROW = {
   timestamp: 1, riskScore: 1, riskLevel: 1, fraudCategory: 1, priority: 1, ruleHits: 1, ruleAlert: 1,
 };
 
+/** Alerts with the largest expected loss (amount in USD × risk score) first; unknown currencies come last. */
+const findByLoss = (query, skip, limit) =>
+  Transaction.aggregate([
+    { $match: query },
+    { $project: { ...ROW, loss: expectedLossExpr("amountPaid", "paymentCurrency") } },
+    { $sort: { loss: -1, riskScore: -1, _id: 1 } },
+    { $skip: skip },
+    { $limit: limit },
+  ]).allowDiskUse(true);
+
 /**
  * Today's worklist: every P1 + the highest P2 alerts until the daily capacity is used.
+ * byLoss: the largest expected loss first instead of the highest score (every P1 is still included).
  * "Reviewed today" counts cases closed since 00:00 UTC; as alerts are worked on they leave the list and the next come in.
  */
-async function worklist(orgId, scope, caseScope) {
+async function worklist(orgId, scope, caseScope, { byLoss = false } = {}) {
   const s = await getSettings(orgId);
   const base = await untriagedFilter(orgId, scope);
   const startOfDay = new Date();
@@ -297,14 +335,18 @@ async function worklist(orgId, scope, caseScope) {
     })(),
   ]);
   const room = Math.max(s.dailyCapacity - reviewedToday, 0);
-  const p1 = await Transaction.find({ $and: [base, { priority: PRIORITY.ESCALATE }] }, ROW).sort({ riskScore: -1 }).limit(500).lean();
+  const p1 = byLoss
+    ? await findByLoss({ $and: [base, { priority: PRIORITY.ESCALATE }] }, 0, 500)
+    : await Transaction.find({ $and: [base, { priority: PRIORITY.ESCALATE }] }, ROW).sort({ riskScore: -1 }).limit(500).lean();
   const p2Slots = Math.max(room - p1.length, 0);
-  const p2 = p2Slots
-    ? await Transaction.find({ $and: [base, { priority: { $ne: PRIORITY.ESCALATE } }] }, ROW)
+  const p2 = !p2Slots
+    ? []
+    : byLoss
+    ? await findByLoss({ $and: [base, { priority: { $ne: PRIORITY.ESCALATE } }] }, 0, Math.min(p2Slots, 500))
+    : await Transaction.find({ $and: [base, { priority: { $ne: PRIORITY.ESCALATE } }] }, ROW)
         .sort({ priority: -1, riskScore: -1 })
         .limit(Math.min(p2Slots, 500))
-        .lean()
-    : [];
+        .lean();
   const items = [...p1, ...p2];
   return {
     capacity: s.dailyCapacity,
@@ -316,7 +358,7 @@ async function worklist(orgId, scope, caseScope) {
     backlog: Math.max(total - items.length, 0),
     suppressed,
     // the lowest score that still made it onto today's list (the "threshold" the capacity sets today)
-    cutoffScore: p2.length ? p2[p2.length - 1].riskScore : null,
+    cutoffScore: p2.length && !byLoss ? p2[p2.length - 1].riskScore : null,
     escalateScore: s.escalateScore,
     items,
   };
@@ -377,6 +419,7 @@ module.exports = {
   activeSuppressions,
   suppressionFilter,
   untriagedFilter,
+  findByLoss,
   worklist,
   byAccount,
 };

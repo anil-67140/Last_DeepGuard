@@ -13,6 +13,7 @@ const loaders = {
   AdminPage: () => import("./AdminPage"),
   CasesPage: () => import("./CasesPage"),
   AccountPage: () => import("./AccountPage"),
+  AccountsPage: () => import("./AccountsPage"),
   PlatformPage: () => import("./PlatformPage"),
   OrgActivityPage: () => import("./OrgActivityPage"),
   NoOrganizationPage: () => import("./NoOrganizationPage"),
@@ -32,7 +33,8 @@ const ROUTE_TO_PAGE = {
   "/analysis": "AnalysisPage",
   "/graph": "GraphPage",
   "/cases": "CasesPage",
-  "/accounts": "AccountPage",
+  "/accounts/": "AccountPage",
+  "/accounts": "AccountsPage",
   "/platform": "PlatformPage",
 };
 const warmed = new Set();

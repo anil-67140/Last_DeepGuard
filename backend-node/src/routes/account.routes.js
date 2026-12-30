@@ -1,10 +1,31 @@
 const router = require("express").Router();
 const { authenticate, requirePermission } = require("../middleware/auth.middleware");
-const { visibleJobIds } = require("../services/jobScope");
+const { visibleJobIds, jobScope } = require("../services/jobScope");
+const { rateAccount, riskyAccounts, LEVELS } = require("../services/accountRisk.service");
 const Transaction = require("../models/Transaction.model");
 const Case = require("../models/Case.model");
 const Job = require("../models/Job.model");
 const { features: FEATURE_LABELS } = require("../services/featureLabels.json");
+
+/**
+ * The riskiest accounts: everyone who sent or received an alert, ranked by account risk score.
+ *
+ *   GET /api/accounts?level=&q=&jobId=&page=&limit=
+ */
+router.get("/", authenticate, requirePermission("cases:view"), async (req, res) => {
+  try {
+    const int = (v, def, max) => Math.min(Math.max(parseInt(v, 10) || def, 1), max);
+    const page = int(req.query.page, 1, 1e5);
+    const limit = int(req.query.limit, 25, 100);
+    const jobId = str(req.query.jobId) || undefined;
+    let ids = await visibleJobIds(req); // auditors: only their own analyses
+    if (jobId) ids = ids.filter((x) => x === jobId);
+    const level = LEVELS.includes(str(req.query.level)) ? str(req.query.level) : undefined;
+    res.json(await riskyAccounts(jobScope(ids), { page, limit, level, q: str(req.query.q)?.slice(0, 100) }));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 /**
  * Account profile: everything DeepGuard knows about one account — money in / out, who it deals with, how its risk
@@ -125,11 +146,7 @@ router.get("/:account", authenticate, requirePermission("cases:view"), async (re
     const flagged = so.flagged + si.flagged;
     const maxRisk = Math.max(so.maxRisk || 0, si.maxRisk || 0);
     const confirmed = caseDocs.filter((c) => c.verdict === "confirmed_fraud").length;
-    // Plain, explainable account rating: its worst transfer, raised when many of its transfers are flagged
-    // or when an investigator already confirmed fraud on it.
-    const flaggedShare = flagged / Math.max(total, 1);
-    const accountRisk = Math.min(100, Math.round(maxRisk * 0.7 + Math.min(flaggedShare * 100, 100) * 0.2 + (confirmed ? 10 : 0) + (flagged > 1 ? 5 : 0)));
-    const level = accountRisk >= 80 ? "Critical" : accountRisk >= 60 ? "High" : accountRisk >= 35 ? "Medium" : "Low";
+    const { score: accountRisk, level, flaggedShare } = rateAccount({ maxRisk, flagged, total, confirmed });
 
     const side = (s) => ({ n: s.n, amount: s.amount, flagged: s.flagged, flaggedAmount: s.flaggedAmount, maxRisk: r1(s.maxRisk), avgRisk: r1(s.avgRisk), first: s.first, last: s.last });
     const party = (p) => ({ account: p._id, n: p.n, amount: p.amount, flagged: p.flagged, maxRisk: r1(p.maxRisk) });

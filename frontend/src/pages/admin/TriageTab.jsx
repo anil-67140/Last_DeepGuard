@@ -20,6 +20,11 @@ const RULE_FIELDS = {
     ["minCount", "Payments needed", 1],
   ],
   ROUND_TRIP: [],
+  CYCLE: [
+    ["windowHours", "Whole circle within (hours)", 1],
+    ["maxAccounts", "Accounts at most", 1],
+    ["tolerance", "Amounts within (share)", 0.01],
+  ],
   PASS_THROUGH: [
     ["tolerance", "Out ≈ in within (share)", 0.01],
     ["minAmount", "Minimum amount in", 1],
@@ -133,8 +138,8 @@ export default function TriageTab() {
       <div className="card-glass">
         <h3 className="text-sm font-semibold text-white mb-1">AML scenario rules</h3>
         <p className="text-xs text-slate-400 mb-4">
-          Rules explain a pattern in words a regulator understands. A rule lifts a Medium-score transfer into the queue,
-          and turns a model alert into P1 when two rules agree. Rules never change the model's own score.
+          Rules explain a pattern in words a regulator understands. A rule lifts a Medium-score transfer into the queue
+          (a cycle does so at any score), and turns a model alert into P1 when two rules agree. Rules never change the model's own score.
         </p>
         <div className="divide-y divide-slate-800">
           {Object.keys(RULE_LABELS).map((code) => {

@@ -25,6 +25,7 @@ import {
   IconMonitor,
   IconCases,
   IconOrgs,
+  IconTransfers,
 } from "./icons";
 import { useTheme } from "../utils/theme";
 import { canAuth, ROLE_LABELS } from "../utils/permissions";
@@ -53,6 +54,13 @@ const NAV_GROUPS = [
         label: "Cases",
         hint: "Review flagged transactions",
         badge: "cases",
+        permission: "cases:view",
+      },
+      {
+        to: "/accounts",
+        icon: IconTransfers,
+        label: "Risky accounts",
+        hint: "Accounts ranked by risk score",
         permission: "cases:view",
       },
       {
@@ -109,10 +117,11 @@ const ROUTE_META = [
   { match: "/reports", title: "Reports" },
   { match: "/cases", title: "Cases" },
   {
-    match: "/accounts",
+    match: "/accounts/",
     title: "Account profile",
-    parent: { to: "/cases", label: "Cases" },
+    parent: { to: "/accounts", label: "Risky accounts" },
   },
+  { match: "/accounts", title: "Risky accounts" },
   { match: "/performance", title: "Model performance" },
   { match: "/admin", title: "Admin panel" },
   { match: "/platform", title: "Organizations" },

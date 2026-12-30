@@ -7,6 +7,7 @@ const Transaction = require("../models/Transaction.model");
 const Job = require("../models/Job.model");
 const cases = require("../services/case.service");
 const triage = require("../services/triage.service");
+const { expectedLoss, expectedLossExpr } = require("../services/money");
 
 /**
  * Case management + investigator feedback.
@@ -15,6 +16,7 @@ const triage = require("../services/triage.service");
  *   GET    /api/cases/worklist                      today's worklist: every P1 + top P2 alerts up to the team's capacity
  *   GET    /api/cases/accounts                      open alerts grouped per sender account (one investigation each)
  *   GET    /api/cases?queue=untriaged|open|in_review|escalated|closed|active|mine|all   the alert / case list
+ *          sort=loss: largest expected loss first (amount in USD × risk score); also for /worklist
  *   GET    /api/cases/assignees                     people a case can be given to (admin / auditor)
  *   GET    /api/cases/labels/export                 reviewed alerts as labelled data for retraining (admin / auditor)
  *   POST   /api/cases/bulk                          one change for up to 200 alerts
@@ -43,11 +45,12 @@ const fail = (res, err) =>
 // One row shape for both untouched alerts (from transactions) and cases.
 const fromTx = (t, fileName) => ({
   ...cases.snapshot(t, fileName),
+  expectedLoss: expectedLoss(t.amountPaid, t.paymentCurrency, t.riskScore),
   case: null,
 });
 const fromCase = (c) => {
   const { notes, history, ...rest } = c;
-  return { ...rest, noteCount: notes?.length || 0, lastNote: notes?.length ? notes[notes.length - 1] : null, case: true };
+  return { ...rest, expectedLoss: expectedLoss(c.amount, c.currency, c.riskScore), noteCount: notes?.length || 0, lastNote: notes?.length ? notes[notes.length - 1] : null, case: true };
 };
 
 async function fileNames(jobIds) {
@@ -67,7 +70,7 @@ router.get("/summary", authenticate, view, async (req, res) => {
 router.get("/worklist", authenticate, view, async (req, res) => {
   try {
     const ids = await visibleJobIds(req);
-    const w = await triage.worklist(req.orgId, jobScope(ids), jobScope(ids));
+    const w = await triage.worklist(req.orgId, jobScope(ids), jobScope(ids), { byLoss: str(req.query.sort) === "loss" });
     const names = await fileNames(w.items.map((r) => r.jobId));
     res.json({ ...w, items: w.items.map((t) => fromTx(t, names.get(t.jobId))) });
   } catch (err) {
@@ -101,6 +104,7 @@ router.get("/", authenticate, view, async (req, res) => {
     const rx = q ? { $regex: escapeRegex(q), $options: "i" } : null;
     const account = str(req.query.account)?.slice(0, 64); // exact sender account (the "by account" view)
     const priority = [1, 2, 3].includes(Number(req.query.priority)) ? Number(req.query.priority) : undefined;
+    const byLoss = str(req.query.sort) === "loss";
     const ids = await visibleJobIds(req);
     if (jobId && ids && !ids.includes(jobId)) return res.json({ queue, items: [], total: 0, page, limit });
 
@@ -114,7 +118,7 @@ router.get("/", authenticate, view, async (req, res) => {
       if (rx) extra.$or = [{ transactionId: rx }, { account: rx }, { toAccount: rx }, { fraudCategory: rx }];
       const query = await triage.untriagedFilter(req.orgId, jobScope(ids), extra);
       const [rows, total] = await Promise.all([
-        Transaction.find(query, {
+        byLoss ? triage.findByLoss(query, (page - 1) * limit, limit) : Transaction.find(query, {
           jobId: 1, transactionId: 1, account: 1, toAccount: 1, amountPaid: 1, paymentCurrency: 1,
           paymentFormat: 1, timestamp: 1, riskScore: 1, riskLevel: 1, fraudCategory: 1, priority: 1, ruleHits: 1, ruleAlert: 1,
         })
@@ -140,7 +144,17 @@ router.get("/", authenticate, view, async (req, res) => {
     if (rx) query.$or = [{ transactionId: rx }, { account: rx }, { toAccount: rx }, { fraudCategory: rx }, { "assignee.email": rx }];
     const sort = queue === "closed" ? { closedAt: -1 } : { riskScore: -1, updatedAt: -1 };
     const [rows, total] = await Promise.all([
-      Case.find(query, { history: 0 }).sort(sort).skip((page - 1) * limit).limit(limit).lean(),
+      byLoss
+        ? Case.aggregate([
+            { $match: query },
+            { $project: { history: 0 } },
+            { $addFields: { loss: expectedLossExpr("amount", "currency") } },
+            { $sort: { loss: -1, riskScore: -1, _id: 1 } },
+            { $skip: (page - 1) * limit },
+            { $limit: limit },
+            { $project: { loss: 0 } },
+          ])
+        : Case.find(query, { history: 0 }).sort(sort).skip((page - 1) * limit).limit(limit).lean(),
       Case.countDocuments(query),
     ]);
     res.json({ queue, items: rows.map(fromCase), total, page, limit });

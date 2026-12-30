@@ -11,6 +11,7 @@ import { PageHeader, Segmented, EmptyState, Notice, SkeletonTable, timeAgo, nf }
 import { IconCases, IconSearch, IconFlag, IconAlert, IconPrecision } from "../components/icons";
 import CaseReview, { CaseStatusChip } from "../components/CaseReview";
 import { LEVEL_COLORS } from "../components/viz/riskBands";
+import { fmtUsd } from "../utils/graphModel";
 import { PRIORITY, RULE_LABELS, PriorityChip, RuleChips } from "../utils/triage";
 
 // "worklist" and "accounts" are views of the untriaged alerts: today's share by team capacity, and one row per account
@@ -24,9 +25,12 @@ const QUEUES = [
   { value: "closed", label: "Closed", key: "closed" },
   { value: "all", label: "All cases" },
 ];
-const LEVELS = ["", "Critical", "High", "Medium"];
+const LEVELS = ["", "Critical", "High", "Medium", "Low"];
 const PRIORITIES = [["", "Any priority"], ["3", "P1 · Escalate"], ["2", "P2 · Review"]];
 const PAGE = 25;
+const SORTS = [["", "Most urgent first"], ["loss", "Largest expected loss first"]];
+const LOSS_HINT = "Amount × risk score, in US dollars at fixed approximate exchange rates";
+const lossText = (n) => (n == null ? "—" : fmtUsd(n));
 const money = (n, cur) =>
   `${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}${cur && cur !== "US Dollar" ? ` ${cur}` : ""}`;
 const errText = (e) => e?.response?.data?.error || e?.message || "Request failed";
@@ -116,6 +120,8 @@ function CaseDrawer({ row, onClose, onChange }) {
             <dd className="text-right truncate">{row.toAccount ? acct(row.toAccount) : "—"}</dd>
             <dt className="text-slate-500">Amount</dt>
             <dd className="text-right text-slate-200">{money(row.amount, row.currency)}</dd>
+            <dt className="text-slate-500" title={LOSS_HINT}>Expected loss</dt>
+            <dd className="text-right text-slate-200">{lossText(row.expectedLoss)}</dd>
             <dt className="text-slate-500">Method</dt>
             <dd className="text-right text-slate-200">{row.paymentFormat || "—"}</dd>
             <dt className="text-slate-500">When</dt>
@@ -137,7 +143,7 @@ function CaseDrawer({ row, onClose, onChange }) {
               </p>
             )}
             {row.ruleAlert && (
-              <Notice tone="info">The model alone scored this Medium; it is in the queue because AML scenario rules matched.</Notice>
+              <Notice tone="info">The model alone scored this {row.riskLevel}; it is in the queue because AML scenario rules matched.</Notice>
             )}
             {row.ruleHits?.length > 0 && (
               <ul className="space-y-1.5">
@@ -268,6 +274,7 @@ export default function CasesPage() {
   const canExport = can(role, "data:export");
   const [params, setParams] = useSearchParams();
   const queue = QUEUES.some((q) => q.value === params.get("queue")) ? params.get("queue") : "worklist";
+  const sort = params.get("sort") === "loss" ? "loss" : "";
   const account = params.get("account") || ""; // one account's alerts (from the "By account" view)
   const [level, setLevel] = useState("");
   const [priority, setPriority] = useState("");
@@ -289,7 +296,7 @@ export default function CasesPage() {
     const t = setTimeout(() => setQ(qInput.trim()), 300);
     return () => clearTimeout(t);
   }, [qInput]);
-  useEffect(() => setPage(1), [queue, level, q, priority, account]);
+  useEffect(() => setPage(1), [queue, level, q, priority, account, sort]);
 
   const loadSummary = useCallback(() => {
     caseAPI
@@ -304,7 +311,7 @@ export default function CasesPage() {
     try {
       const r =
         queue === "worklist"
-          ? await caseAPI.worklist()
+          ? await caseAPI.worklist({ sort: sort || undefined })
           : queue === "accounts"
             ? await caseAPI.accounts({ q: q || undefined, page, limit: PAGE })
             : await caseAPI.list({
@@ -313,6 +320,7 @@ export default function CasesPage() {
                 q: q || undefined,
                 priority: priority || undefined,
                 account: account || undefined,
+                sort: sort || undefined,
                 page,
                 limit: PAGE,
               });
@@ -324,7 +332,7 @@ export default function CasesPage() {
     } finally {
       if (id === reqId.current) setLoading(false);
     }
-  }, [queue, level, q, priority, account, page]);
+  }, [queue, level, q, priority, account, sort, page]);
 
   useEffect(() => {
     load();
@@ -338,6 +346,7 @@ export default function CasesPage() {
   };
 
   const isAccounts = queue === "accounts";
+  const go = (next) => setParams(sort ? { ...next, sort } : next); // changing the queue keeps the order
   // rows of another view (still on screen while the new one loads) are never drawn in the wrong table
   const sameView = data?.view === queue;
   const items = !isAccounts && sameView ? data?.items || [] : [];
@@ -424,7 +433,7 @@ export default function CasesPage() {
             sub="flagged, nobody has looked yet"
             tone="#f59e0b"
             active={queue === "untriaged"}
-            onClick={() => setParams({ queue: "untriaged" })}
+            onClick={() => go({ queue: "untriaged" })}
           />
           <SummaryTile
             icon={IconCases}
@@ -433,7 +442,7 @@ export default function CasesPage() {
             sub={`${nf(summary.mine)} assigned to you`}
             tone="#a78bfa"
             active={queue === "active"}
-            onClick={() => setParams({ queue: "active" })}
+            onClick={() => go({ queue: "active" })}
           />
           <SummaryTile
             icon={IconAlert}
@@ -442,7 +451,7 @@ export default function CasesPage() {
             sub="need a senior decision"
             tone="#ef4444"
             active={queue === "escalated"}
-            onClick={() => setParams({ queue: "escalated" })}
+            onClick={() => go({ queue: "escalated" })}
           />
           <SummaryTile
             icon={IconPrecision}
@@ -451,7 +460,7 @@ export default function CasesPage() {
             sub={fb?.reviewed ? `${nf(fb.confirmed)} fraud · ${nf(fb.falsePositive)} false alarm${fb.falsePositive === 1 ? "" : "s"}` : "no verdicts yet"}
             tone="#22c55e"
             active={queue === "closed"}
-            onClick={() => setParams({ queue: "closed" })}
+            onClick={() => go({ queue: "closed" })}
           />
         </div>
       )}
@@ -461,10 +470,29 @@ export default function CasesPage() {
           <Segmented
             ariaLabel="Case queue"
             value={queue}
-            onChange={(v) => setParams({ queue: v })}
+            onChange={(v) => go({ queue: v })}
             options={QUEUES.map((o) => ({ ...o, count: o.key && summary ? nf(counts[o.key]) : undefined }))}
           />
           <div className="flex-1" />
+          {!isAccounts && (
+            <select
+              className="input !w-auto text-xs !py-1.5"
+              value={sort}
+              title={LOSS_HINT}
+              aria-label="Order"
+              onChange={(e) => {
+                const n = new URLSearchParams(params);
+                e.target.value ? n.set("sort", e.target.value) : n.delete("sort");
+                setParams(n);
+              }}
+            >
+              {SORTS.map(([v, l]) => (
+                <option key={v} value={v}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          )}
           {queue !== "worklist" && !isAccounts && (
             <>
               <select className="input !w-auto text-xs !py-1.5" value={priority} onChange={(e) => setPriority(e.target.value)} aria-label="Priority">
@@ -559,7 +587,7 @@ export default function CasesPage() {
               Accounts appear here while they have alerts that are not closed yet.
             </EmptyState>
           ) : (
-            <AccountTable rows={accounts} loading={loading} onOpen={(a) => setParams({ queue: "untriaged", account: a })} />
+            <AccountTable rows={accounts} loading={loading} onOpen={(a) => go({ queue: "untriaged", account: a })} />
           )
         ) : items.length === 0 && !error ? (
           <EmptyState icon={IconCases} title={queue === "untriaged" || queue === "worklist" ? "Nothing waiting for review" : "No cases here"}>
@@ -592,7 +620,10 @@ export default function CasesPage() {
                   <th>Risk</th>
                   <th>Transaction</th>
                   <th>From → To</th>
-                  <th className="text-right">Amount</th>
+                  <th className="text-right" title={LOSS_HINT}>
+                    Amount
+                    <span className="block font-normal text-[10.5px] text-slate-500">expected loss</span>
+                  </th>
                   <th>Typology · rules</th>
                   <th>Status</th>
                   <th>Owner</th>
@@ -634,7 +665,12 @@ export default function CasesPage() {
                       <td className="px-4 py-2.5 font-mono text-slate-400 whitespace-nowrap">
                         {r.account || "—"} <span className="text-slate-600">→</span> {r.toAccount || "—"}
                       </td>
-                      <td className="px-4 py-2.5 text-right text-slate-200 tabular-nums">{money(r.amount, r.currency)}</td>
+                      <td className="px-4 py-2.5 text-right text-slate-200 tabular-nums">
+                        {money(r.amount, r.currency)}
+                        <span className="block text-[10.5px] text-slate-500 whitespace-nowrap" title={LOSS_HINT}>
+                          {lossText(r.expectedLoss)}
+                        </span>
+                      </td>
                       <td className="px-4 py-2.5 text-slate-300 max-w-[14rem]">
                         <p className="truncate">{r.ruleAlert ? "Raised by AML rules" : r.fraudCategory || "—"}</p>
                         <RuleChips rules={r.ruleHits} />

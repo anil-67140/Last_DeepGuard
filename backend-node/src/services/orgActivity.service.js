@@ -7,6 +7,7 @@ const Case = require("../models/Case.model");
 const AuditLog = require("../models/AuditLog.model");
 const { listMembers } = require("./org.service");
 const { withUploaders } = require("./uploaders");
+const { describeActions } = require("./auditView");
 
 const FILES = 200;
 const ACTIONS = 100;
@@ -44,8 +45,6 @@ async function orgActivity(org) {
   for (const c of cases) (byJob[c._id.job] ||= { open: 0, closed: 0 })[c._id.closed ? "closed" : "open"] = c.n;
   const sum = (k) => Object.values(byJob).reduce((a, c) => a + c[k], 0);
   const files = await withUploaders(jobs);
-  const emails = new Map(members.map((m) => [m.id, m.email]));
-  const names = new Map(files.map((j) => [j.jobId, j.originalName || j.fileName]));
 
   return {
     organization: { orgId, name: org.name, status: org.status },
@@ -78,24 +77,7 @@ async function orgActivity(org) {
       cases: byJob[j.jobId] || { open: 0, closed: 0 },
       createdAt: j.createdAt,
     })),
-    actions: actions.map((a) => {
-      const target = String(a.target || "");
-      const [jobId, transactionId] = target.split("/");
-      const change = a.details?.body || {};
-      return {
-        id: a._id,
-        at: a.at,
-        email: a.email,
-        role: a.role,
-        action: a.action,
-        file: a.action === "file_upload" ? target : names.get(jobId) || null,
-        transactionId: transactionId && names.has(jobId) ? transactionId : null,
-        person: emails.get(target) || (/^user_/.test(a.action) && change.email) || null, // whose account was changed
-        change: ["status", "verdict", "role"].filter((k) => typeof change[k] === "string").map((k) => change[k]).join(", ") || null,
-        weights: a.action === "weights_changed" ? (change.use_platform ? "platform" : change.ensemble_weights) : undefined,
-        threshold: a.action === "threshold_changed" ? (change.use_platform ? "platform" : change.ensemble_threshold) : undefined,
-      };
-    }),
+    actions: await describeActions(orgId, actions, members),
   };
 }
 
