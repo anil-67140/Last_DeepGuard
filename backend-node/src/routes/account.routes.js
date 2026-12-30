@@ -2,6 +2,7 @@ const router = require("express").Router();
 const { authenticate, requirePermission } = require("../middleware/auth.middleware");
 const { visibleJobIds, jobScope } = require("../services/jobScope");
 const { rateAccount, riskyAccounts, LEVELS } = require("../services/accountRisk.service");
+const { distinctTransfers, keepDistinct } = require("../services/distinctTransfers");
 const Transaction = require("../models/Transaction.model");
 const Case = require("../models/Case.model");
 const Job = require("../models/Job.model");
@@ -29,7 +30,8 @@ router.get("/", authenticate, requirePermission("cases:view"), async (req, res) 
 
 /**
  * Account profile: everything DeepGuard knows about one account — money in / out, who it deals with, how its risk
- * changed over time, what typically made its transfers suspicious, and any investigation cases.
+ * changed over time, what typically made its transfers suspicious, and any investigation cases. A transfer that was
+ * uploaded more than once counts once (services/distinctTransfers.js); `repeated` says how many extra copies there were.
  *
  *   GET /api/accounts/:account?jobId=<optional, limit to one analysis>
  */
@@ -50,18 +52,19 @@ router.get("/:account", authenticate, requirePermission("cases:view"), async (re
     const sideStats = (amountField) => ({
       $group: {
         _id: null,
-        n: { $sum: 1 },
-        amount: { $sum: `$${amountField}` },
-        flagged: { $sum: { $cond: ["$isFraud", 1, 0] } },
-        flaggedAmount: { $sum: { $cond: ["$isFraud", `$${amountField}`, 0] } },
-        maxRisk: { $max: "$riskScore" },
-        avgRisk: { $avg: "$riskScore" },
+        n: { $sum: "$n" },
+        rows: { $sum: "$rows" },
+        amount: { $sum: { $multiply: [`$${amountField}`, "$n"] } },
+        flagged: { $sum: "$flagged" },
+        flaggedAmount: { $sum: { $multiply: [`$${amountField}`, "$flagged"] } },
+        maxRisk: { $max: "$maxRisk" },
+        riskSum: { $sum: { $multiply: ["$avgRisk", "$n"] } },
         first: { $min: "$timestamp" },
         last: { $max: "$timestamp" },
       },
     });
     const counterparties = (field, amountField) => [
-      { $group: { _id: `$${field}`, n: { $sum: 1 }, amount: { $sum: `$${amountField}` }, flagged: { $sum: { $cond: ["$isFraud", 1, 0] } }, maxRisk: { $max: "$riskScore" } } },
+      { $group: { _id: `$${field}`, n: { $sum: "$n" }, amount: { $sum: { $multiply: [`$${amountField}`, "$n"] } }, flagged: { $sum: "$flagged" }, maxRisk: { $max: "$maxRisk" } } },
       { $sort: { flagged: -1, n: -1 } },
       { $limit: 8 },
     ];
@@ -69,37 +72,43 @@ router.get("/:account", authenticate, requirePermission("cases:view"), async (re
       {
         $group: {
           _id: { $dateToString: { format: "%Y-%m-%d", date: "$timestamp" } },
-          n: { $sum: 1 },
-          flagged: { $sum: { $cond: ["$isFraud", 1, 0] } },
-          maxRisk: { $max: "$riskScore" },
+          n: { $sum: "$n" },
+          flagged: { $sum: "$flagged" },
+          maxRisk: { $max: "$maxRisk" },
         },
       },
     ];
-    const formats = [{ $group: { _id: "$paymentFormat", n: { $sum: 1 }, flagged: { $sum: { $cond: ["$isFraud", 1, 0] } } } }];
+    const formats = [{ $group: { _id: "$paymentFormat", n: { $sum: "$n" }, flagged: { $sum: "$flagged" } } }];
 
-    const [outAgg, inAgg, flaggedTx, caseDocs] = await Promise.all([
+    const [outAgg, inAgg, flaggedRows, caseDocs, outJobs, inJobs] = await Promise.all([
       Transaction.aggregate([
         { $match: outM },
-        { $facet: { stats: [sideStats("amountPaid")], parties: counterparties("toAccount", "amountPaid"), daily, formats, jobs: [{ $group: { _id: "$jobId", n: { $sum: 1 } } }] } },
-      ]),
+        ...distinctTransfers(scope),
+        { $facet: { stats: [sideStats("amountPaid")], parties: counterparties("toAccount", "amountPaid"), daily, formats } },
+      ]).allowDiskUse(true),
       Transaction.aggregate([
         { $match: inM },
-        { $facet: { stats: [sideStats("amountReceived")], parties: counterparties("account", "amountReceived"), daily, formats, jobs: [{ $group: { _id: "$jobId", n: { $sum: 1 } } }] } },
-      ]),
+        ...distinctTransfers(scope),
+        { $facet: { stats: [sideStats("amountReceived")], parties: counterparties("account", "amountReceived"), daily, formats } },
+      ]).allowDiskUse(true),
       Transaction.find(
         { ...scope, isFraud: true, $or: [{ account }, { toAccount: account }] },
-        { jobId: 1, transactionId: 1, timestamp: 1, account: 1, toAccount: 1, amountPaid: 1, paymentCurrency: 1, paymentFormat: 1, riskScore: 1, riskLevel: 1, fraudCategory: 1, shapSigned: 1, shapValues: 1, reviewStatus: 1, reviewVerdict: 1 },
+        { jobId: 1, transactionId: 1, timestamp: 1, fromBank: 1, account: 1, toBank: 1, toAccount: 1, amountPaid: 1, paymentCurrency: 1, amountReceived: 1, receivingCurrency: 1, paymentFormat: 1, riskScore: 1, riskLevel: 1, fraudCategory: 1, shapSigned: 1, shapValues: 1, reviewStatus: 1, reviewVerdict: 1 },
       )
         .sort({ riskScore: -1 })
         .limit(300)
         .lean(),
       Case.find({ ...scope, $or: [{ account }, { toAccount: account }] }, { history: 0 }).sort({ updatedAt: -1 }).limit(50).lean(),
+      Transaction.distinct("jobId", outM),
+      Transaction.distinct("jobId", inM),
     ]);
+    const flaggedTx = keepDistinct(flaggedRows);
 
     const o = outAgg[0];
     const i = inAgg[0];
-    const so = o.stats[0] || { n: 0, amount: 0, flagged: 0, flaggedAmount: 0, maxRisk: 0, avgRisk: 0 };
-    const si = i.stats[0] || { n: 0, amount: 0, flagged: 0, flaggedAmount: 0, maxRisk: 0, avgRisk: 0 };
+    const none = { n: 0, rows: 0, amount: 0, flagged: 0, flaggedAmount: 0, maxRisk: 0, riskSum: 0 };
+    const so = o.stats[0] || none;
+    const si = i.stats[0] || none;
     if (!so.n && !si.n) return res.status(404).json({ error: "No transactions found for this account" });
 
     // timeline: merge both directions per day
@@ -136,7 +145,7 @@ router.get("/:account", authenticate, requirePermission("cases:view"), async (re
       .sort((a, b) => b.value - a.value)
       .slice(0, 6);
 
-    const jobIds = new Set([...o.jobs, ...i.jobs].map((j) => j._id));
+    const jobIds = new Set([...outJobs, ...inJobs]);
     const jobs = await Job.find({ jobId: { $in: [...jobIds] } }, { jobId: 1, originalName: 1, fileName: 1, completedAt: 1, createdAt: 1 })
       .sort({ createdAt: -1 })
       .limit(20)
@@ -148,12 +157,13 @@ router.get("/:account", authenticate, requirePermission("cases:view"), async (re
     const confirmed = caseDocs.filter((c) => c.verdict === "confirmed_fraud").length;
     const { score: accountRisk, level, flaggedShare } = rateAccount({ maxRisk, flagged, total, confirmed });
 
-    const side = (s) => ({ n: s.n, amount: s.amount, flagged: s.flagged, flaggedAmount: s.flaggedAmount, maxRisk: r1(s.maxRisk), avgRisk: r1(s.avgRisk), first: s.first, last: s.last });
+    const side = (s) => ({ n: s.n, amount: s.amount, flagged: s.flagged, flaggedAmount: s.flaggedAmount, maxRisk: r1(s.maxRisk), avgRisk: r1(s.riskSum / Math.max(s.n, 1)), first: s.first, last: s.last });
     const party = (p) => ({ account: p._id, n: p.n, amount: p.amount, flagged: p.flagged, maxRisk: r1(p.maxRisk) });
 
     res.json({
       account,
       jobId: jobId || null,
+      repeated: so.rows + si.rows - total,
       risk: { score: accountRisk, level, maxRisk: r1(maxRisk), flagged, total, flaggedShare, confirmedCases: confirmed },
       sent: side(so),
       received: side(si),

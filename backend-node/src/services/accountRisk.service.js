@@ -6,11 +6,13 @@
  *   20%  the share of its transfers that were flagged
  *   +5   more than one flagged transfer
  *   +10  an investigator already confirmed fraud on it
+ * A transfer that was uploaded more than once counts once (distinctTransfers.js).
  * The account profile and the list use the same function, so they always show the same number.
  */
 const Transaction = require("../models/Transaction.model");
 const Case = require("../models/Case.model");
 const { usdExpr } = require("./money");
+const { distinctTransfers } = require("./distinctTransfers");
 
 const LEVELS = ["Critical", "High", "Medium", "Low"];
 const MAX_ACCOUNTS = 5000; // accounts scored for one list: the ones with the riskiest alerts
@@ -52,13 +54,14 @@ async function riskyAccounts(scope, { page = 1, limit = 25, level, q } = {}) {
   const stats = (side, amount, currency) =>
     Transaction.aggregate([
       { $match: { ...scope, [side]: { $in: ids } } },
+      ...distinctTransfers(scope),
       {
         $group: {
           _id: `$${side}`,
-          n: { $sum: 1 },
-          flagged: { $sum: { $cond: ["$isFraud", 1, 0] } },
-          flaggedUsd: { $sum: { $cond: ["$isFraud", usdExpr(amount, currency), 0] } },
-          maxRisk: { $max: "$riskScore" },
+          n: { $sum: "$n" },
+          flagged: { $sum: "$flagged" },
+          flaggedUsd: { $sum: { $multiply: [usdExpr(amount, currency), "$flagged"] } },
+          maxRisk: { $max: "$maxRisk" },
           last: { $max: "$timestamp" },
         },
       },

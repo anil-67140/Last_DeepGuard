@@ -9,6 +9,7 @@ const JobSchema = new mongoose.Schema(
     fileName: { type: String },
     originalName: { type: String },
     fileSize: { type: Number },
+    fileHash: { type: String }, // SHA-256 of the file's content, to notice a second upload; unset on older jobs
     status: {
       type: String,
       enum: ["queued", "parsing", "analyzing", "saving", "completed", "failed"],
@@ -46,5 +47,6 @@ const JobSchema = new mongoose.Schema(
 );
 
 JobSchema.index({ orgId: 1, createdAt: -1 });
+JobSchema.index({ orgId: 1, fileHash: 1 });
 
 module.exports = mongoose.model("Job", JobSchema);

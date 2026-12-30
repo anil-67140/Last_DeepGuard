@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { createPortal } from "react-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useDropzone } from "react-dropzone";
 import { io } from "socket.io-client";
 import { uploadAPI, adminAPI, supabase } from "../utils/api";
@@ -89,6 +90,69 @@ function ProgressBar({ value, status }) {
         style={{ width: `${value}%` }}
       />
     </div>
+  );
+}
+
+/** The same file was analysed before: open that result, or run it again on purpose. */
+function DuplicateDialog({ earlier, onClose, onRunAgain }) {
+  useEffect(() => {
+    const k = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  const done = earlier.status === "completed";
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm fade-in"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="This file was already uploaded"
+        className="card w-full max-w-md p-5 scale-in"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 className="text-base font-semibold text-white flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
+          This file was already uploaded
+        </h2>
+        <p className="text-sm text-slate-300 mt-3 leading-relaxed">
+          The same data was uploaded {timeAgo(earlier.createdAt)} as{" "}
+          <span className="font-semibold text-slate-100 break-all">
+            {earlier.originalName}
+          </span>
+          {earlier.uploadedBy?.email ? ` by ${earlier.uploadedBy.email}` : ""}
+          {done ? "." : " and is still being analysed."}
+        </p>
+        <p className="text-xs text-slate-500 mt-2 leading-relaxed">
+          Run it again only if you need a new result, for example after changing
+          the model settings. Its alerts will then be listed twice in Cases.
+        </p>
+        <div className="flex items-center justify-end gap-2 mt-5 flex-wrap">
+          <button type="button" className="btn-ghost text-xs" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn-secondary text-xs"
+            onClick={onRunAgain}
+          >
+            Run again anyway
+          </button>
+          {done && (
+            <Link
+              to={`/analysis/${earlier.jobId}`}
+              className="btn-primary text-xs"
+              autoFocus
+            >
+              Open earlier result
+            </Link>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -209,9 +273,11 @@ export default function UploadPage() {
   const now = useNow(localJobs.some(isActive));
   const [openTimes, setOpenTimes] = useState({}); // jobId -> "where did the time go" panel open?
 
-  const onDrop = useCallback(
-    async (acceptedFiles) => {
-      const file = acceptedFiles[0];
+  const [duplicate, setDuplicate] = useState(null); // { file, earlier }: waiting for the user's decision
+  const closeDuplicate = useCallback(() => setDuplicate(null), []);
+
+  const sendFile = useCallback(
+    async (file, allowDuplicate = false) => {
       if (!file) return;
 
       const maxSize = 100 * 1024 * 1024;
@@ -227,6 +293,7 @@ export default function UploadPage() {
       const formData = new FormData();
       formData.append("file", file);
       formData.append("useGnn", String(useGnn && gnnAvailable));
+      if (allowDuplicate) formData.append("allowDuplicate", "true");
 
       try {
         const res = await uploadAPI.uploadFile(formData, setUploadProgress);
@@ -248,7 +315,10 @@ export default function UploadPage() {
             : "File uploaded! Processing started…",
         );
       } catch (err) {
-        toast.error(err.message || "Upload failed");
+        const answer = err.response?.data;
+        if (answer?.code === "DUPLICATE_FILE")
+          setDuplicate({ file, earlier: answer.earlier });
+        else toast.error(err.message || "Upload failed");
       } finally {
         setUploading(false);
         setUploadProgress(0);
@@ -256,6 +326,7 @@ export default function UploadPage() {
     },
     [socket, useGnn, gnnAvailable],
   );
+  const onDrop = useCallback((files) => sendFile(files[0]), [sendFile]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
@@ -298,6 +369,16 @@ export default function UploadPage() {
 
   return (
     <div className="page max-w-6xl">
+      {duplicate && (
+        <DuplicateDialog
+          earlier={duplicate.earlier}
+          onClose={closeDuplicate}
+          onRunAgain={() => {
+            closeDuplicate();
+            sendFile(duplicate.file, true);
+          }}
+        />
+      )}
       <PageHeader
         icon={UploadCloud}
         title="Analyze a dataset"

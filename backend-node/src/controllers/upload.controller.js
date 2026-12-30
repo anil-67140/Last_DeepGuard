@@ -3,6 +3,8 @@ const csv = require("csv-parser");
 const XLSX = require("xlsx");
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
+const { pipeline } = require("stream/promises");
 const { v4: uuidv4 } = require("uuid");
 const axios = require("axios");
 const http = require("http");
@@ -812,6 +814,13 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
   }
 }
 
+/** SHA-256 of a file's content (about 0.3 s for 100 MB). */
+async function hashFile(filePath) {
+  const hash = crypto.createHash("sha256");
+  await pipeline(fs.createReadStream(filePath), hash);
+  return hash.digest("hex");
+}
+
 /**
  * Main upload handler — validate quickly, create the job, enqueue it, reply.
  */
@@ -847,6 +856,34 @@ const uploadFile = async (req, res) => {
       return res.status(400).json({ error: schemaCheck.error });
     }
 
+    // The same content was analysed before (whatever the file is called): ask first. The page sends the file again with
+    // allowDuplicate=true when the user wants to run it anyway. Only analyses this user may open are compared, so an
+    // auditor never learns what a colleague uploaded.
+    let fileHash;
+    try {
+      fileHash = await hashFile(filePath);
+      const visible = jobFilter(req);
+      const allowed = String(req.body?.allowDuplicate ?? "").toLowerCase() === "true";
+      const earlier =
+        visible && !allowed
+          ? await Job.findOne({ ...visible, fileHash, status: { $ne: "failed" } })
+              .sort({ createdAt: -1 })
+              .select("jobId originalName status createdAt uploadedBy -_id")
+              .lean()
+          : null;
+      if (earlier) {
+        fs.unlink(filePath, () => {});
+        return res.status(409).json({
+          code: "DUPLICATE_FILE",
+          error: `This file was already uploaded as "${earlier.originalName}".`,
+          earlier,
+        });
+      }
+    } catch (e) {
+      fs.unlink(filePath, () => {});
+      return res.status(500).json({ error: `Could not check the file: ${e.message}` });
+    }
+
     const jobId = uuidv4();
     const useGnn = String(req.body?.useGnn ?? "").toLowerCase() === "true";
 
@@ -859,6 +896,7 @@ const uploadFile = async (req, res) => {
         fileName: req.file.filename,
         originalName: req.file.originalname,
         fileSize: req.file.size,
+        fileHash,
         status: "queued",
         progress: 2,
       });

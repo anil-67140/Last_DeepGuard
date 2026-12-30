@@ -80,7 +80,7 @@ export default function AccountsPage() {
 
         <p className="px-4 py-2.5 border-b border-slate-700 text-xs text-slate-400">
           Account score (0–100): 70% its riskiest transfer, 20% the share of its transfers that were flagged, +5 for more than one flagged transfer, +10 once fraud
-          is confirmed on it.
+          is confirmed on it. A transfer that was uploaded more than once counts once.
           {data?.capped && " Only the 5,000 accounts with the riskiest alerts are listed."}
         </p>
 

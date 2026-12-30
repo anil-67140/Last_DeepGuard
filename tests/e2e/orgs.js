@@ -36,9 +36,10 @@ async function call(t, p, opt = {}) {
   const body = ct.includes("json") ? await r.json() : Buffer.from(await r.arrayBuffer());
   return { status: r.status, body };
 }
-async function upload(t, file) {
+async function upload(t, file, again = true) {
   const fd = new FormData();
   fd.append("file", new Blob([fs.readFileSync(file)]), path.basename(file));
+  if (again) fd.append("allowDuplicate", "true"); // the tests analyse the same file several times on purpose
   return call(t, "/upload", { method: "POST", body: fd });
 }
 async function waitJob(t, id, max = 300000) {

@@ -368,6 +368,11 @@ export default function AccountPage() {
                 <IconTrail className="w-4 h-4 text-slate-500" />
                 <h3 className="section-title">Seen in analyses</h3>
               </div>
+              {data.repeated > 0 && (
+                <p className="px-4 py-2.5 border-b border-slate-800 text-xs text-slate-400">
+                  Some of these files contain the same transfers. Each transfer is counted only once on this page.
+                </p>
+              )}
               <ul className="divide-y divide-slate-800">
                 {data.jobs.map((j) => (
                   <li key={j.jobId} className="px-4 py-2.5 flex items-center justify-between gap-3">

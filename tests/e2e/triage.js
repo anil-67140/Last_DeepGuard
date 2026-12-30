@@ -30,9 +30,10 @@ async function call(t, p, opt = {}) {
   const ct = r.headers.get("content-type") || "";
   return { status: r.status, body: ct.includes("json") ? await r.json() : await r.text() };
 }
-async function upload(t, file) {
+async function upload(t, file, again = true) {
   const fd = new FormData();
   fd.append("file", new Blob([fs.readFileSync(file)]), path.basename(file));
+  if (again) fd.append("allowDuplicate", "true"); // the tests analyse the same file several times on purpose
   return call(t, "/upload", { method: "POST", body: fd });
 }
 // every transaction of an analysis (the API pages by at most 200)
@@ -227,11 +228,38 @@ fs.writeFileSync(
   const jobsSeen = async (t) => {
     const [wl, ac, q] = await Promise.all([call(t, "/cases/worklist"), call(t, "/cases/accounts?limit=100"), call(t, "/cases?queue=untriaged&limit=100")]);
     const risk = await call(t, "/accounts?limit=1&q=" + A.cy[0]);
-    return { risk: risk.body.items[0]?.total, worklist: wl.body.items.map((x) => x.jobId), accounts: ac.body.items.flatMap((x) => x.jobs), queue: q.body.items.map((x) => x.jobId) };
+    const files = (await call(t, `/accounts/${A.cy[0]}`)).body.jobs?.length;
+    return { files, risk: risk.body.items[0]?.total, worklist: wl.body.items.map((x) => x.jobId), accounts: ac.body.items.flatMap((x) => x.jobs), queue: q.body.items.map((x) => x.jobId) };
   };
   const [seenAdmin, seenAuditor] = [await jobsSeen(admin), await jobsSeen(auditor)];
   ok("the admin sees the alerts of both files", !!adminJob && [adminJob, jobId].every((j) => seenAdmin.accounts.includes(j)));
-  ok("account scores count only the files a person may see", seenAuditor.risk === 2 && seenAdmin.risk === 4, `auditor ${seenAuditor.risk}, admin ${seenAdmin.risk}`);
+  ok("account scores count only the files a person may see", seenAuditor.risk === 2 && seenAuditor.files === 1 && seenAdmin.files === 2, `auditor ${seenAuditor.files} file, admin ${seenAdmin.files} files`);
+
+  // ── the same data uploaded twice counts once
+  ok("a transfer that is in two uploads counts once in the list", seenAdmin.risk === 2, String(seenAdmin.risk));
+  const [one, both] = [(await call(admin, `/accounts/${A.cy[0]}?jobId=${jobId}`)).body, (await call(admin, `/accounts/${A.cy[0]}`)).body];
+  const same = (k) => JSON.stringify(one[k]) === JSON.stringify(both[k]);
+  ok("…and on the account's page", ["risk", "sent", "received", "topReceivers", "topSenders", "timeline", "formats"].every(same) && both.flaggedTransactions.length === one.flaggedTransactions.length && one.repeated === 0 && both.repeated === 2, JSON.stringify({ one: one.risk, both: both.risk, repeated: both.repeated }));
+
+  // ── a second upload of the same content is noticed, whatever the file is called
+  const copy = path.join(os.tmpdir(), `renamed-${stamp}.csv`);
+  fs.copyFileSync(csv, copy);
+  r = await upload(admin, copy, false);
+  ok("a renamed copy of an earlier file is refused with a question (409)", r.status === 409 && r.body.code === "DUPLICATE_FILE" && r.body.earlier.jobId === adminJob, r.body.error);
+  r = await upload(auditor, copy, false);
+  ok("…an auditor is only told about their own upload", r.status === 409 && r.body.earlier.jobId === jobId);
+  // one ordinary row first (so every row number shifts) and one payment that is really in the file twice
+  const extra = `${ts(0)},12,${bg[0]},34,${bg[1]},55.5,US Dollar,55.5,US Dollar,ACH,0`;
+  const twin = `${ts(3400)},12,${A.cy[0]},34,${A.no[0]},70,US Dollar,70,US Dollar,ACH,0`;
+  const [head, ...body] = fs.readFileSync(csv, "utf8").trim().split("\n");
+  fs.writeFileSync(copy, [head, extra, ...body, twin, twin].join("\n") + "\n");
+  r = await upload(auditor, copy, false);
+  ok("a file with other content is accepted without a question", r.status === 202);
+  await waitJob(auditor, r.body.jobId);
+  const mixed = (await call(admin, `/accounts/${A.cy[0]}`)).body;
+  ok("overlapping files: shared transfers count once, equal rows inside one file all count", mixed.risk.total === 4 && mixed.jobs.length === 3 && mixed.repeated === 4, JSON.stringify({ total: mixed.risk.total, files: mixed.jobs.length, repeated: mixed.repeated }));
+  fs.rmSync(copy, { force: true });
+
   for (const k of ["worklist", "accounts", "queue"]) ok(`the auditor's ${k} never shows the admin's file`, seenAuditor[k].length > 0 && !seenAuditor[k].includes(adminJob));
   const orgId = (await call(admin, "/auth/me")).body.organization.id;
   const view = (p, method = "GET", body) => fetch(API + p, { method, headers: { Authorization: `Bearer ${boss}`, "X-View-Org": orgId, "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
