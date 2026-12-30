@@ -1,0 +1,75 @@
+===== Isolation Forest alone   (threshold 0.4621) =====
+              precision    recall  f1-score   support
+
+      Normal     0.9991    0.4939    0.6610   1013872
+       Fraud     0.0026    0.7373    0.0051      1797
+
+    accuracy                         0.4943   1015669
+   macro avg     0.5008    0.6156    0.3331   1015669
+weighted avg     0.9973    0.4943    0.6598   1015669
+
+
+===== Autoencoder alone   (threshold 0.5331) =====
+              precision    recall  f1-score   support
+
+      Normal     0.9987    0.9954    0.9970   1013872
+       Fraud     0.0862    0.2465    0.1278      1797
+
+    accuracy                         0.9940   1015669
+   macro avg     0.5424    0.6209    0.5624   1015669
+weighted avg     0.9970    0.9940    0.9955   1015669
+
+
+===== Unsupervised AE+IF   (threshold 2.0089) =====
+              precision    recall  f1-score   support
+
+      Normal     0.9991    0.7945    0.8851   1013872
+       Fraud     0.0053    0.6177    0.0105      1797
+
+    accuracy                         0.7942   1015669
+   macro avg     0.5022    0.7061    0.4478   1015669
+weighted avg     0.9974    0.7942    0.8836   1015669
+
+
+===== XGBoost (base)   (threshold 0.4721) =====
+              precision    recall  f1-score   support
+
+      Normal     0.9994    0.9998    0.9996   1013872
+       Fraud     0.8699    0.6472    0.7422      1797
+
+    accuracy                         0.9992   1015669
+   macro avg     0.9346    0.8235    0.8709   1015669
+weighted avg     0.9991    0.9992    0.9991   1015669
+
+
+===== XGBoost + AE   (threshold 0.2917) =====
+              precision    recall  f1-score   support
+
+      Normal     0.9993    0.9999    0.9996   1013872
+       Fraud     0.9054    0.6071    0.7268      1797
+
+    accuracy                         0.9992   1015669
+   macro avg     0.9523    0.8035    0.8632   1015669
+weighted avg     0.9991    0.9992    0.9991   1015669
+
+
+===== XGBoost + IF   (threshold 0.5031) =====
+              precision    recall  f1-score   support
+
+      Normal     0.9994    0.9998    0.9996   1013872
+       Fraud     0.8693    0.6366    0.7350      1797
+
+    accuracy                         0.9992   1015669
+   macro avg     0.9343    0.8182    0.8673   1015669
+weighted avg     0.9991    0.9992    0.9991   1015669
+
+
+===== XGBoost + AE + IF   (threshold 0.5811) =====
+              precision    recall  f1-score   support
+
+      Normal     0.9993    0.9999    0.9996   1013872
+       Fraud     0.8974    0.6277    0.7387      1797
+
+    accuracy                         0.9992   1015669
+   macro avg     0.9484    0.8138    0.8692   1015669
+weighted avg     0.9992    0.9992    0.9991   1015669

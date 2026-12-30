@@ -1,0 +1,14 @@
+                precision    recall  f1-score   support
+
+     BIPARTITE      0.216     0.174     0.193        46
+         CYCLE      0.147     0.132     0.139        38
+        FAN-IN      0.390     0.542     0.454        59
+       FAN-OUT      0.532     0.526     0.529        78
+GATHER-SCATTER      0.664     0.409     0.506       208
+        RANDOM      0.081     0.057     0.067        53
+SCATTER-GATHER      0.474     0.346     0.400       104
+         STACK      0.081     0.550     0.142        20
+
+      accuracy                          0.365       606
+     macro avg      0.323     0.342     0.304       606
+  weighted avg      0.451     0.365     0.388       606

@@ -1,0 +1,13 @@
+feature,value,shap
+Payment_Format_enc,0.0,4.153623
+AE_err,0.485329,3.148728
+S_dt_prev,0.0,2.270532
+R_uniq_send,13.0,1.1151366
+Pair_n,0.0,0.60085285
+Log_Amount_Paid,9.143927,0.535367
+S_prior_in_n,17.0,0.47495466
+S_same_amt,0.0,0.4076728
+R_in_n,14.0,0.3501037
+Log_Amount_Recv,9.143927,0.29713565
+AE_z2,14.940941,0.25288656
+S_out_amt_24h,8.985419,0.24728641
