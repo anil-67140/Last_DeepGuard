@@ -93,7 +93,7 @@ router.get("/:account", authenticate, requirePermission("cases:view"), async (re
       ]).allowDiskUse(true),
       Transaction.find(
         { ...scope, isFraud: true, $or: [{ account }, { toAccount: account }] },
-        { jobId: 1, transactionId: 1, timestamp: 1, fromBank: 1, account: 1, toBank: 1, toAccount: 1, amountPaid: 1, paymentCurrency: 1, amountReceived: 1, receivingCurrency: 1, paymentFormat: 1, riskScore: 1, riskLevel: 1, fraudCategory: 1, shapSigned: 1, shapValues: 1, reviewStatus: 1, reviewVerdict: 1 },
+        { jobId: 1, transactionId: 1, timestamp: 1, fromBank: 1, account: 1, toBank: 1, toAccount: 1, amountPaid: 1, paymentCurrency: 1, amountReceived: 1, receivingCurrency: 1, amountPaidUsd: 1, amountReceivedUsd: 1, paymentFormat: 1, riskScore: 1, riskLevel: 1, fraudCategory: 1, shapSigned: 1, shapValues: 1, reviewStatus: 1, reviewVerdict: 1 },
       )
         .sort({ riskScore: -1 })
         .limit(300)

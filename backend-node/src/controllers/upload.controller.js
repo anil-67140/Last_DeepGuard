@@ -355,6 +355,8 @@ function buildDocs(jobId, batch, results, from, to, escalateScore = 90) {
       paymentCurrency: tx.payment_currency,
       amountReceived: tx.amount_received,
       receivingCurrency: tx.receiving_currency,
+      amountPaidUsd: tx.amount_paid_usd ?? null, // US Dollar value at the organization's rate (null: no rate known)
+      amountReceivedUsd: tx.amount_received_usd ?? null,
       paymentFormat: tx.payment_format,
       isLaundering: tx.is_laundering,
       riskScore: result.risk_score,
@@ -536,9 +538,16 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
     await Transaction.deleteMany({ jobId });
     // the organization's triage settings (escalation cut-off and AML rules), read once for the whole job
     const triageService = require("../services/triage.service");
+    const jobOrgId = ((await Job.findOne({ jobId }, { orgId: 1 }).lean()) || {}).orgId;
     const triageSettings = await triageService
-      .getSettings(((await Job.findOne({ jobId }, { orgId: 1 }).lean()) || {}).orgId)
+      .getSettings(jobOrgId)
       .catch(() => require("../config/triage").resolve(null));
+    // the organization's currency rates: every amount also gets its US Dollar value, and currencies the AI model
+    // was not trained with are sent to it in US Dollar (services/currency.service.js)
+    const currencyService = require("../services/currency.service");
+    const currency = currencyService.converter(
+      await currencyService.getSettings(jobOrgId).catch(() => currencyService.resolve({})),
+    );
 
     await Job.findOneAndUpdate({ jobId }, { status: "parsing", progress: 8 });
     io?.to(`job_${jobId}`).emit("progress", {
@@ -555,7 +564,13 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
       ext === ".csv" ? await parseCSV(filePath) : parseXLSX(filePath);
     let parsedTransactions = new Array(rawRows.length);
     for (let i = 0; i < rawRows.length; i++) {
-      parsedTransactions[i] = parseIBMAMLRow(rawRows[i], i);
+      const tx = parseIBMAMLRow(rawRows[i], i);
+      // one spelling per currency ("usd", "Dollar" → "US Dollar"; "pkr", "Pakistani Rupee" → "PKR") and its USD value
+      tx.payment_currency = currency.info(tx.payment_currency).label;
+      tx.receiving_currency = currency.info(tx.receiving_currency).label;
+      tx.amount_paid_usd = currency.usd(tx.amount_paid, tx.payment_currency);
+      tx.amount_received_usd = currency.usd(tx.amount_received, tx.receiving_currency);
+      parsedTransactions[i] = tx;
       rawRows[i] = null;
       if (i % 25000 === 24999) await yieldToEventLoop(); // keep the API responsive while a big file is parsed
     }
@@ -607,7 +622,7 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
       const batch = transactions.slice(i * BATCH_SIZE, (i + 1) * BATCH_SIZE);
 
       const tEngine = Date.now();
-      const response = await sendToAIEngine(batch, jobId, useGnn, { threshold, weights });
+      const response = await sendToAIEngine(batch.map(currency.modelRow), jobId, useGnn, { threshold, weights });
       const used = response.summary || {};
       if ((threshold != null && used.threshold !== threshold) || (weights && !sameWeights(used.weights, weights)))
         throw new Error(
@@ -746,6 +761,7 @@ async function processUploadJob({ jobId, filePath, ext, userEmail, useGnn }) {
         ...(threshold != null ? { threshold } : {}),
         ...(weights ? { modelWeights: weights } : {}),
         drift,
+        currency: currency.summary(),
         summary: finalizeSummary(summaryAcc, jobId), // lets the dashboard skip scanning transactions
         timings,
         completedAt: new Date(),

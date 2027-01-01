@@ -144,6 +144,7 @@ app.use("/api/cases", require("./routes/case.routes"));
 app.use("/api/accounts", require("./routes/account.routes"));
 app.use("/api/platform", require("./routes/platform.routes"));
 app.use("/api/triage", require("./routes/triage.routes"));
+app.use("/api/currency", require("./routes/currency.routes"));
 
 // ── Health Check ──
 app.get("/api/health", (req, res) => {
@@ -174,6 +175,8 @@ async function startServer() {
 
     // Organizations: everything from before organizations existed goes to the "Default organization" (one-time)
     await migrateLegacyData().catch((e) => console.warn(`⚠️  Organization migration: ${e.message}`));
+    // earlier analyses get US Dollar values at the default rates, once, in the background
+    setTimeout(() => require("./services/currency.service").backfillUsd().catch((e) => console.warn(`⚠️  Currency backfill: ${e.message}`)), 3000);
     await require("./services/triage.service")
       .backfillPriorities()
       .catch((e) => console.warn(`⚠️  Triage priorities: ${e.message}`));

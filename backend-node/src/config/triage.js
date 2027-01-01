@@ -22,7 +22,7 @@ const RULES = {
   },
   STRUCTURING: {
     label: "Structuring",
-    desc: "Several payments just below the reporting limit from the same account within the time window (smurfing).",
+    desc: "Several payments just below the reporting limit from the same account within the time window (smurfing). The limit is in the organization's base currency; payments in every currency count.",
   },
   ROUND_TRIP: {
     label: "Round trip",
@@ -35,7 +35,7 @@ const RULES = {
   },
   PASS_THROUGH: {
     label: "Pass-through",
-    desc: "An account sends out roughly what it received within the time window (mule / transit account).",
+    desc: "An account sends out roughly what it received within the time window (mule / transit account), also when money comes in and leaves in different currencies.",
   },
 };
 const RULE_CODES = Object.keys(RULES);

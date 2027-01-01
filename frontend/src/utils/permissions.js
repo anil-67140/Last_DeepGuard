@@ -17,6 +17,7 @@ export const PERMISSIONS = {
   "cases:work": ["admin", "auditor"], // take / assign / note / close cases, SAR drafts
   "jobs:viewAll": ["admin", "analyst"], // auditors see only their own uploads
   "admin:users": ["admin"],
+  "currency:manage": ["admin"], // base currency and conversion rates of the organization
   "triage:manage": ["admin"], // triage settings and suppressions of the organization
   "admin:logs": ["admin"],
   "admin:queue": ["admin", "superadmin"],

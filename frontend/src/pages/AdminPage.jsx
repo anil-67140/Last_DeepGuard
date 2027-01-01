@@ -32,9 +32,11 @@ import {
   RotateCcw,
   Settings as SettingsIcon,
   Filter,
+  Coins,
   History,
 } from "lucide-react";
 import TriageTab from "./admin/TriageTab";
+import CurrencyTab from "./admin/CurrencyTab";
 import AuditTab from "./admin/AuditTab";
 import { formatDuration, getJobTiming } from "../utils/duration";
 import { breakdownText } from "../components/JobTime";
@@ -46,6 +48,7 @@ const TABS = [
   { id: "overview", label: "Overview", icon: LayoutGrid, permission: "admin:users" },
   { id: "users", label: "Users", icon: Users, permission: "admin:users" },
   { id: "triage", label: "Alert triage", icon: Filter, permission: "triage:manage" },
+  { id: "currency", label: "Currencies", icon: Coins, permission: "currency:manage" },
   { id: "models", label: "AI Models", icon: Sliders, permission: "admin:models" },
   { id: "queue", label: "Queue", icon: ListOrdered, permission: "admin:queue" },
   { id: "backups", label: "Backups", icon: Database, permission: "admin:backups" },
@@ -136,6 +139,7 @@ export default function AdminPage() {
         {tab === "overview" && <OverviewTab />}
         {tab === "users" && <UsersTab />}
         {tab === "triage" && <TriageTab />}
+        {tab === "currency" && <CurrencyTab />}
         {tab === "models" && <ModelsTab />}
         {tab === "queue" && <QueueTab />}
         {tab === "backups" && <BackupsTab />}

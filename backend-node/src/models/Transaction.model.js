@@ -17,6 +17,9 @@ const TransactionSchema = new mongoose.Schema(
     paymentCurrency: { type: String, default: "USD" },
     amountReceived: { type: Number, default: 0 },
     receivingCurrency: { type: String, default: "USD" },
+    // US Dollar values at the organization's rate when the file was analysed (null: no rate for the currency)
+    amountPaidUsd: { type: Number, default: null },
+    amountReceivedUsd: { type: Number, default: null },
     paymentFormat: { type: String, default: "Wire" },
     isLaundering: { type: Number, default: 0 }, // original label (if available)
 

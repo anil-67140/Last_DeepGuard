@@ -11,6 +11,7 @@ import {
 import {
   Notice,
   DriftWarning,
+  CurrencyNotice,
   PageHeader,
   LoadError,
   UploadedBy,
@@ -459,6 +460,7 @@ export default function AnalysisPage() {
         )}
 
         <DriftWarning job={j} className="mx-4 sm:mx-6 mt-4" />
+        <CurrencyNotice job={j} className="mx-4 sm:mx-6 mt-4" />
 
         {/* Job summary */}
         <div

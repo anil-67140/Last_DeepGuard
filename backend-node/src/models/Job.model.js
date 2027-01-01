@@ -29,6 +29,7 @@ const JobSchema = new mongoose.Schema(
     threshold: { type: Number }, // alert threshold (0-1) this file was scored with; unset on older jobs
     modelWeights: { type: mongoose.Schema.Types.Mixed }, // …and the weight of each model in its risk scores
     usedGnn: { type: Boolean, default: false }, // true if the GNN also scored this job
+    currency: { type: mongoose.Schema.Types.Mixed }, // currencies of the file, the rates used, and which were converted for the model
     drift: { type: mongoose.Schema.Types.Mixed }, // how much the file differs from the training data (services/drift.service.js)
     // Small pre-computed roll-up (risk levels, typologies, score histogram, top alerts) written when the job finishes,
     // so the dashboard never has to scan the Transaction collection. See services/jobSummary.service.js.

@@ -17,6 +17,24 @@ const {
 
 // Everything that comes from an uploaded file (account ids, formats, file name...) is
 // untrusted and ends up inside HTML rendered by headless Chromium: escape it.
+/** One sentence about the currencies of the file, for the report (null when it was all US Dollar). */
+function describeCurrencies(c) {
+  if (!c || !c.currencies) return null;
+  const names = Object.keys(c.currencies);
+  const conv = Object.entries(c.convertedForModel || {});
+  const unknown = Object.entries(c.unknown || {});
+  if (names.length <= 1 && !conv.length && !unknown.length) return null;
+  const parts = [`${names.length} currenc${names.length === 1 ? "y" : "ies"} in this file (${names.slice(0, 8).join(", ")}${names.length > 8 ? ", …" : ""}).`];
+  if (conv.length)
+    parts.push(
+      `${conv.map(([k, n]) => `${k} (${n.toLocaleString()} rows)`).join(", ")} ${conv.length === 1 ? "is" : "are"} not among the 15 currencies the AI model was trained with, so these amounts were scored as their US Dollar value (rates: ${conv.map(([k]) => `1 ${k} = ${c.rates?.[k] ?? "?"} USD`).join(", ")}).`,
+    );
+  if (unknown.length)
+    parts.push(`No rate is known for ${unknown.map(([k, n]) => `${k} (${n.toLocaleString()} rows)`).join(", ")}: those amounts are left out of US Dollar totals and amount rules.`);
+  parts.push(`Amounts are compared in US Dollar at approximate reference rates; totals are shown in ${c.base || "USD"}.`);
+  return parts.join(" ");
+}
+
 const esc = (v) =>
   String(v ?? "").replace(
     /[&<>"']/g,
@@ -377,6 +395,7 @@ function buildReportHTML(job, categoryCounts, topFrauds, evidenceHash, extras = 
       : "Low &lt; ½ × threshold · Medium ½ × threshold – threshold · <strong>High ≥ alert threshold</strong> · Critical ≥ max(1.3 × threshold, threshold + 15)";
 
   const driftNotes = describeDrift(job.drift);
+  const currencyNote = describeCurrencies(job.currency);
   // low thresholds (chosen by cost) keep their decimals instead of becoming "0.4"
   const score = (x) => x.toFixed(x > 0 && x < 1 ? 2 : 1);
 
@@ -508,6 +527,7 @@ function buildReportHTML(job, categoryCounts, topFrauds, evidenceHash, extras = 
       <span class="badge badge-${ratingClass}">${esc(summary.rating)}</span>
       ${thr != null ? `<span class="muted">Alert threshold ${score(thr)}/100</span>` : ""}
     </div>
+    ${currencyNote ? `<div class="reco"><strong>Currencies.</strong> ${esc(currencyNote)}</div>` : ""}
     ${driftNotes.length ? `<div class="reco"><strong>Results may be less reliable for this file.</strong> It differs strongly from the data the AI model was trained on. ${driftNotes.map((n) => esc(n) + ".").join(" ")}</div>` : ""}
   </div>
 

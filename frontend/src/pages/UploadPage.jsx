@@ -33,6 +33,7 @@ import {
   LoadError,
   UploadedBy,
   DriftWarning,
+  CurrencyNotice,
   SkeletonLine,
 } from "../components/ui";
 import { useCan } from "../utils/permissions";
@@ -680,6 +681,7 @@ export default function UploadPage() {
                 )}
 
                 {job.status === "completed" && <DriftWarning job={job} className="mt-3" />}
+                {job.status === "completed" && <CurrencyNotice job={job} className="mt-3" />}
 
                 {job.status === "completed" && getJobTiming(job).parts && (
                   <div className="mt-3">

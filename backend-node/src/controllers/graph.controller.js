@@ -98,6 +98,8 @@ const getTransactionGraph = async (req, res) => {
         currency: tx.paymentCurrency,
         amountReceived: tx.amountReceived,
         receivingCurrency: tx.receivingCurrency,
+        amountUsd: tx.amountPaidUsd ?? null, // US Dollar values at the rate of the analysis
+        amountReceivedUsd: tx.amountReceivedUsd ?? null,
         format: tx.paymentFormat,
         timestamp: tx.timestamp,
         riskScore: tx.riskScore,

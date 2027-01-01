@@ -1,48 +1,47 @@
 /**
- * USD value of an amount, so payments in different currencies can be compared, sorted and matched.
- * The rates are the ones the IBM-AML dataset itself uses (median of its US Dollar conversions), the same as in
- * frontend/src/utils/graphModel.js. They are fixed estimates for ranking, not for accounting.
+ * US Dollar value of an amount, so payments in different currencies can be compared, sorted and matched.
+ *
+ * Transactions analysed since multi-currency support carry their own US Dollar value (amountPaidUsd /
+ * amountReceivedUsd, at the organization's rate of that day: services/currency.service.js). For older rows the value
+ * is worked out from the default rates of config/currencies.js. The rates are estimates for ranking and rule limits,
+ * not for accounting.
  */
-const RATES = [
-  [1, ["US Dollar", "USD"]],
-  [1.1718, ["Euro", "EUR"]],
-  [1.2917, ["UK Pound", "GBP"]],
-  [1.0929, ["Swiss Franc", "CHF"]],
-  [0.758, ["Canadian Dollar", "CAD"]],
-  [0.7078, ["Australian Dollar", "AUD"]],
-  [0.14931, ["Yuan", "CNY"]],
-  [0.009488, ["Yen", "JPY"]],
-  [0.013616, ["Rupee", "INR"]],
-  [0.012853, ["Ruble", "RUB"]],
-  [0.047297, ["Mexican Peso", "MXN"]],
-  [0.1771, ["Brazil Real", "BRL"]],
-  [0.26659, ["Saudi Riyal", "SAR"]],
-  [0.29612, ["Shekel", "ILS"]],
-  [11639, ["Bitcoin", "BTC"]],
-];
-const RATE = new Map(RATES.flatMap(([rate, names]) => names.map((n) => [n, rate])));
+const { CURRENCIES, codeOf } = require("../config/currencies");
+
+// every spelling that is stored as a currency label: ISO code, training label ("US Dollar"), name
+const RATES = CURRENCIES.map((c) => [c.usd, [...new Set([c.code, c.name, ...(c.model ? [c.model] : [])])]]);
 
 /** null when the currency is unknown */
-function toUsd(amount, currency) {
-  const r = RATE.get(currency);
-  return r === undefined || !Number.isFinite(amount) ? null : amount * r;
+function toUsd(amount, currency, usd) {
+  if (Number.isFinite(usd)) return usd;
+  const code = codeOf(currency);
+  const c = code && CURRENCIES.find((x) => x.code === code);
+  return !c || !Number.isFinite(amount) ? null : amount * c.usd;
 }
 
-/** The same as a MongoDB expression (null when the currency is unknown). */
-const usdExpr = (amountField, currencyField) => ({
-  $multiply: [
-    `$${amountField}`,
-    { $switch: { branches: RATES.map(([rate, names]) => ({ case: { $in: [`$${currencyField}`, names] }, then: rate })), default: null } },
+/**
+ * The same as a MongoDB expression (null when the currency is unknown): the stored US Dollar value, or else the
+ * amount at the default rate. usdField defaults to `${amountField}Usd` (amountPaid → amountPaidUsd).
+ */
+const usdExpr = (amountField, currencyField, usdField = `${amountField}Usd`) => ({
+  $ifNull: [
+    `$${usdField}`,
+    {
+      $multiply: [
+        `$${amountField}`,
+        { $switch: { branches: RATES.map(([rate, names]) => ({ case: { $in: [`$${currencyField}`, names] }, then: rate })), default: null } },
+      ],
+    },
   ],
 });
 
 /** Expected loss of one alert if nobody acts: its amount × the chance (risk score) that it is laundering. */
-function expectedLoss(amount, currency, riskScore) {
-  const usd = toUsd(amount, currency);
-  return usd === null ? null : (usd * (riskScore || 0)) / 100;
+function expectedLoss(amount, currency, riskScore, usd) {
+  const v = toUsd(amount, currency, usd);
+  return v === null ? null : (v * (riskScore || 0)) / 100;
 }
-const expectedLossExpr = (amountField, currencyField) => ({
-  $multiply: [usdExpr(amountField, currencyField), { $divide: ["$riskScore", 100] }],
+const expectedLossExpr = (amountField, currencyField, usdField) => ({
+  $multiply: [usdExpr(amountField, currencyField, usdField), { $divide: ["$riskScore", 100] }],
 });
 
-module.exports = { toUsd, usdExpr, expectedLoss, expectedLossExpr };
+module.exports = { toUsd, usdExpr, expectedLoss, expectedLossExpr, RATES };

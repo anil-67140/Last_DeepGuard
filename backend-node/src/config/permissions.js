@@ -29,6 +29,7 @@ const PERMISSIONS = {
   "cases:work": ["admin", "auditor"], // take / assign / note / close cases, SAR drafts
   "jobs:viewAll": ["admin", "analyst"], // every upload of the organization; an auditor sees only their own (services/jobScope.js)
   "admin:users": ["admin"], // the organization's own users
+  "currency:manage": ["admin"], // the organization's base currency and conversion rates
   "triage:manage": ["admin"], // the organization's alert triage settings and suppressions
   "admin:logs": ["admin"], // the organization's job log and audit trail
   "admin:queue": ["admin", "superadmin"], // admins see their organization's jobs in it, the superadmin all

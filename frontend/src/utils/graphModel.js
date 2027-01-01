@@ -102,9 +102,14 @@ const CODE = {
   Shekel: "ILS",
   Bitcoin: "BTC",
 };
-export const curCode = (c) => CODE[c] || (c ? String(c).slice(0, 3).toUpperCase() : "");
-/** USD value of an amount, or null when the currency is unknown. */
-export const toUsd = (amount, currency) => {
+// the 15 training currencies are stored by name ("US Dollar"), every other currency by its ISO code ("PKR")
+export const curCode = (c) => CODE[c] || (/^[A-Z0-9]{2,8}$/.test(c || "") ? c : c ? String(c).slice(0, 3).toUpperCase() : "");
+/**
+ * USD value of an amount, or null when the currency is unknown. `usd` is the value the server stored at the
+ * organization's rate when the file was analysed; the fixed table is only for older rows without one.
+ */
+export const toUsd = (amount, currency, usd) => {
+  if (Number.isFinite(usd)) return usd;
   const r = USD_PER_UNIT[currency || "US Dollar"];
   return r == null ? null : (Number(amount) || 0) * r;
 };
@@ -272,7 +277,7 @@ export function buildModel(data) {
     .filter((e) => e.source && e.target)
     .map((e) => {
       const time = new Date(e.timestamp).getTime();
-      const usd = toUsd(e.amount, e.currency);
+      const usd = toUsd(e.amount, e.currency, e.amountUsd);
       return {
         ...e,
         time: Number.isFinite(time) ? time : NaN,
@@ -382,7 +387,7 @@ export function buildModel(data) {
     r.received++;
     const recvCur = t.receivingCurrency || t.currency;
     const recvAmt = t.receivingCurrency ? Number(t.amountReceived) || 0 : amt;
-    r.recvUsd += toUsd(recvAmt, recvCur) ?? t.usd;
+    r.recvUsd += toUsd(recvAmt, recvCur, t.receivingCurrency ? t.amountReceivedUsd : t.amountUsd) ?? t.usd;
     add(r.recvByCur, recvCur, recvAmt);
     if (s === r) s.selfCount++;
     for (const n of s === r ? [s] : [s, r]) {

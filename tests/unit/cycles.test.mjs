@@ -34,6 +34,12 @@ test("a very busy network ends quickly", () => {
 });
 test("expected loss is the amount in USD times the risk", () => {
   assert.equal(money.expectedLoss(1000, "US Dollar", 50), 500);
-  assert.ok(Math.abs(money.expectedLoss(1000000, "Yen", 100) - 9488) < 1);
+  // default rate of config/currencies.js: 1 Yen = 0.0067 USD
+  assert.ok(Math.abs(money.expectedLoss(1000000, "Yen", 100) - 6700) < 1);
+  // the US Dollar value stored with the transaction wins over the default rate
+  assert.equal(money.expectedLoss(1000000, "Yen", 50, 9000), 4500);
+  // currencies the model was not trained with are known too (ISO code or name)
+  assert.ok(Math.abs(money.expectedLoss(1000000, "PKR", 100) - 3600) < 1);
+  assert.ok(Math.abs(money.expectedLoss(1000, "UAE Dirham", 100) - 272.3) < 0.1);
   assert.equal(money.expectedLoss(1000, "Sea shells", 50), null);
 });

@@ -36,6 +36,7 @@ function snapshot(tx, fileName) {
     toAccount: tx.toAccount,
     amount: tx.amountPaid,
     currency: tx.paymentCurrency,
+    amountUsd: tx.amountPaidUsd ?? null,
     paymentFormat: tx.paymentFormat,
     timestamp: tx.timestamp,
     riskScore: tx.riskScore,
@@ -394,7 +395,10 @@ async function summary(userId, jobIds = null, { untriaged: untriagedQuery } = {}
       m[k] = m[k] || { [label]: k, confirmed: 0, falsePositive: 0 };
       m[k][x._id.v === "confirmed_fraud" ? "confirmed" : "falsePositive"] += x.n;
     }
-    return Object.values(m).map((x) => ({ ...x, precision: x.confirmed / Math.max(x.confirmed + x.falsePositive, 1) }));
+    // most reviewed first, then by name, so the order never depends on the database's grouping
+    return Object.values(m)
+      .map((x) => ({ ...x, precision: x.confirmed / Math.max(x.confirmed + x.falsePositive, 1) }))
+      .sort((a, b) => b.confirmed + b.falsePositive - (a.confirmed + a.falsePositive) || String(a[label]).localeCompare(String(b[label])));
   };
   const st = Object.fromEntries(byStatus.map((x) => [x._id, x.n]));
   const vd = Object.fromEntries(byVerdict.map((x) => [x._id, x.n]));

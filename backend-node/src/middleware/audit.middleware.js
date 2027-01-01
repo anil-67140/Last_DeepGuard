@@ -23,6 +23,7 @@ const RULES = {
   "PATCH /api/admin/threshold": "threshold_changed",
   "PATCH /api/admin/weights": "weights_changed",
   "PUT /api/triage/settings": "triage_settings_changed",
+  "PUT /api/currency": "currency_settings_changed",
   "POST /api/triage/reapply": "triage_reapplied",
   "POST /api/triage/suppressions": "suppression_added",
   "DELETE /api/triage/suppressions/:id": "suppression_removed",

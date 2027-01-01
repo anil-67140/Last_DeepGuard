@@ -15,7 +15,7 @@ const RULE_FIELDS = {
   FAN_OUT: [["minCounterparties", "Different receivers", 1]],
   FAN_IN: [["minCounterparties", "Different senders", 1]],
   STRUCTURING: [
-    ["limit", "Reporting limit", 1],
+    ["limit", "Reporting limit (base currency)", 1],
     ["band", "Just below by (share)", 0.01],
     ["minCount", "Payments needed", 1],
   ],
@@ -27,7 +27,7 @@ const RULE_FIELDS = {
   ],
   PASS_THROUGH: [
     ["tolerance", "Out ≈ in within (share)", 0.01],
-    ["minAmount", "Minimum amount in", 1],
+    ["minAmount", "Minimum amount in (base currency)", 1],
   ],
 };
 

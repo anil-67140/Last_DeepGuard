@@ -25,6 +25,7 @@ const OrganizationSchema = new mongoose.Schema(
     // alert-triage settings of this organization (team capacity, escalation cut-off, AML rule parameters);
     // missing keys fall back to config/triage.js DEFAULTS
     triage: { type: mongoose.Schema.Types.Mixed },
+    currency: { type: mongoose.Schema.Types.Mixed }, // base currency and own conversion rates (services/currency.service.js)
   },
   { timestamps: true, versionKey: false },
 );

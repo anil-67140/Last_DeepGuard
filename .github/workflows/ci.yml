@@ -99,6 +99,9 @@ jobs:
       - name: Alert triage test
         run: node tests/e2e/triage.js
 
+      - name: Multi-currency test
+        run: node tests/e2e/currency.js
+
       - name: Service logs
         if: always()
         run: |

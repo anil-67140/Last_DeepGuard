@@ -215,6 +215,7 @@ router.get("/job/:jobId/export/network", authenticate, canExport, async (req, re
           target: "$toAccount",
           transactionId: 1,
           amountPaid: 1,
+          amountPaidUsd: 1,
           paymentCurrency: 1,
           paymentFormat: 1,
           riskScore: 1,

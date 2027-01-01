@@ -39,7 +39,10 @@ async function saveSettings(orgId, update) {
 const notSelf = { $expr: { $ne: ["$account", "$toAccount"] } };
 const bucketOf = (windowMs) => ({ $floor: { $divide: [{ $toLong: "$timestamp" }, windowMs] } });
 
-function rulePipelines(jobId, s) {
+// baseRate: US Dollars for one unit of the organization's base currency. The amount limits of STRUCTURING and
+// PASS_THROUGH are written in the base currency and compared with each transfer's US Dollar value, so transfers in
+// different currencies are measured on one scale (10,000 Yen is not 10,000 Dollars).
+function rulePipelines(jobId, s, baseRate = 1) {
   const W = s.windowHours * 3600 * 1000;
   const r = s.rules;
   const p = {};
@@ -58,10 +61,11 @@ function rulePipelines(jobId, s) {
       { $project: { _id: 0, ids: { $slice: ["$ids", MAX_IDS_PER_GROUP] } } },
     ];
   if (r.STRUCTURING.enabled) {
-    const { limit, band, minCount } = r.STRUCTURING;
+    const { band, minCount } = r.STRUCTURING;
+    const limit = r.STRUCTURING.limit * baseRate; // in US Dollar
     p.STRUCTURING = [
-      { $match: { jobId, amountPaid: { $gte: limit * (1 - band), $lt: limit } } },
-      { $group: { _id: { a: "$account", b: bucketOf(W), c: "$paymentCurrency" }, n: { $sum: 1 }, ids: { $push: "$_id" } } },
+      { $match: { jobId, amountPaidUsd: { $gte: limit * (1 - band), $lt: limit } } },
+      { $group: { _id: { a: "$account", b: bucketOf(W) }, n: { $sum: 1 }, ids: { $push: "$_id" } } },
       { $match: { n: { $gte: minCount } } },
       { $project: { _id: 0, ids: { $slice: ["$ids", MAX_IDS_PER_GROUP] } } },
     ];
@@ -83,28 +87,29 @@ function rulePipelines(jobId, s) {
       { $project: { _id: 0, ids: { $slice: ["$ids", MAX_IDS_PER_GROUP] } } },
     ];
   if (r.PASS_THROUGH.enabled) {
-    const { tolerance, minAmount } = r.PASS_THROUGH;
-    // $literal: a bare 0 in $project would mean "drop this field"
-    const side = (acct, cur, amt, dir) => ({
+    const { tolerance } = r.PASS_THROUGH;
+    const minAmount = r.PASS_THROUGH.minAmount * baseRate; // in US Dollar
+    // $literal: a bare 0 in $project would mean "drop this field". Money in and out is compared in US Dollar, so
+    // Euros coming in and Dollars going out count as passing through too.
+    const side = (acct, amt, dir) => ({
       _id: dir === "out" ? "$_id" : { $literal: null },
       acct,
       b: bucketOf(W),
-      cur,
-      out: dir === "out" ? amt : { $literal: 0 },
-      inn: dir === "in" ? amt : { $literal: 0 },
+      out: dir === "out" ? { $ifNull: [amt, 0] } : { $literal: 0 },
+      inn: dir === "in" ? { $ifNull: [amt, 0] } : { $literal: 0 },
     });
     p.PASS_THROUGH = [
       { $match: { jobId, ...notSelf } },
-      { $project: side("$account", "$paymentCurrency", "$amountPaid", "out") },
+      { $project: side("$account", "$amountPaidUsd", "out") },
       {
         $unionWith: {
           coll: Transaction.collection.name,
-          pipeline: [{ $match: { jobId, ...notSelf } }, { $project: side("$toAccount", "$receivingCurrency", "$amountReceived", "in") }],
+          pipeline: [{ $match: { jobId, ...notSelf } }, { $project: side("$toAccount", "$amountReceivedUsd", "in") }],
         },
       },
       {
         $group: {
-          _id: { a: "$acct", b: "$b", c: "$cur" },
+          _id: { a: "$acct", b: "$b" },
           out: { $sum: "$out" },
           inn: { $sum: "$inn" },
           ids: { $push: { $cond: [{ $gt: ["$out", 0] }, "$_id", "$$REMOVE"] } },
@@ -131,11 +136,11 @@ function rulePipelines(jobId, s) {
 async function cycleIds(jobId, { windowHours, maxAccounts, tolerance }) {
   const edges = [];
   const cursor = Transaction.collection
-    .find({ jobId }, { projection: { account: 1, toAccount: 1, timestamp: 1, amountPaid: 1, paymentCurrency: 1 } })
+    .find({ jobId }, { projection: { account: 1, toAccount: 1, timestamp: 1, amountPaid: 1, paymentCurrency: 1, amountPaidUsd: 1 } })
     .batchSize(10000);
   for await (const t of cursor)
     if (t.account && t.toAccount && t.account !== t.toAccount && t.timestamp)
-      edges.push({ id: t._id, from: t.account, to: t.toAccount, t: t.timestamp.getTime(), usd: toUsd(t.amountPaid, t.paymentCurrency) });
+      edges.push({ id: t._id, from: t.account, to: t.toAccount, t: t.timestamp.getTime(), usd: toUsd(t.amountPaid, t.paymentCurrency, t.amountPaidUsd) });
   const r = findCycles(edges, { windowMs: windowHours * 3600 * 1000, maxAccounts, tolerance });
   return { ids: r.hits.map((i) => edges[i].id), cycles: r.cycles };
 }
@@ -156,7 +161,10 @@ async function updateIds(ids, filter, update) {
  */
 async function runTriage(jobId, settings, { fresh = false } = {}) {
   const t0 = Date.now();
-  const s = settings || (await getSettings((await Job.findOne({ jobId }, { orgId: 1 }).lean())?.orgId));
+  const orgId = (await Job.findOne({ jobId }, { orgId: 1 }).lean())?.orgId;
+  const s = settings || (await getSettings(orgId));
+  const cur = await require("./currency.service").getSettings(orgId);
+  const baseRate = cur.rates[cur.base] || 1;
 
   if (!fresh) {
     // re-run: clear the earlier result and set the model priorities again (a fresh upload writes them on insert)
@@ -174,7 +182,7 @@ async function runTriage(jobId, settings, { fresh = false } = {}) {
   const ruleCount = new Map(); // transaction _id → number of rules it matched
   const alone = []; // matched by a rule that raises an alert whatever the model's score
   let cycles = 0;
-  const pipelines = rulePipelines(jobId, s);
+  const pipelines = rulePipelines(jobId, s, baseRate);
   if (s.rules.CYCLE.enabled) pipelines.CYCLE = null;
   for (const [code, pipeline] of Object.entries(pipelines)) {
     const tr = Date.now();
@@ -299,7 +307,7 @@ async function untriagedFilter(orgId, scope, extra = {}) {
 }
 
 const ROW = {
-  jobId: 1, transactionId: 1, account: 1, toAccount: 1, amountPaid: 1, paymentCurrency: 1, paymentFormat: 1,
+  jobId: 1, transactionId: 1, account: 1, toAccount: 1, amountPaid: 1, paymentCurrency: 1, amountPaidUsd: 1, paymentFormat: 1,
   timestamp: 1, riskScore: 1, riskLevel: 1, fraudCategory: 1, priority: 1, ruleHits: 1, ruleAlert: 1,
 };
 

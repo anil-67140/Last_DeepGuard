@@ -13,6 +13,7 @@
 const Job = require('../models/Job.model');
 const Transaction = require('../models/Transaction.model');
 const overviewCache = require('./overviewCache');
+const { usdExpr } = require('./money');
 
 const LEVELS = ['Critical', 'High', 'Medium', 'Low'];
 const TOP_ALERTS = 10;
@@ -59,7 +60,8 @@ function addResults(acc, results, jobId, batch) {
       if (r.is_fraud) {
         f.flagged++;
         if (h >= 0) acc.hours[h].flagged++;
-        const amt = Number(tx.amount_paid) || 0;
+        // US Dollar value, so amounts in different currencies add up (a currency with no rate counts 0)
+        const amt = Number(tx.amount_paid_usd ?? (tx.amount_paid_usd === undefined ? tx.amount_paid : 0)) || 0;
         acc.flaggedAmount += amt;
         if (tx.account && (acc.accounts.has(tx.account) || acc.accounts.size < MAX_TRACKED_ACCOUNTS)) {
           const a = acc.accounts.get(tx.account) || { flagged: 0, amount: 0, maxScore: 0 };
@@ -162,9 +164,9 @@ async function computeSummaryFromDb(jobId) {
         hours: [{ $match: { timestamp: { $type: 'date' } } },
           { $group: { _id: { $hour: { date: '$timestamp', timezone: SERVER_TZ } }, total: { $sum: 1 }, flagged: { $sum: { $cond: ['$isFraud', 1, 0] } } } }],
         accounts: [{ $match: { isFraud: true } },
-          { $group: { _id: '$account', flagged: { $sum: 1 }, amount: { $sum: '$amountPaid' }, maxScore: { $max: '$riskScore' } } },
+          { $group: { _id: '$account', flagged: { $sum: 1 }, amount: { $sum: { $ifNull: [usdExpr('amountPaid', 'paymentCurrency'), 0] } }, maxScore: { $max: '$riskScore' } } },
           { $sort: { flagged: -1, amount: -1 } }, { $limit: TOP_ACCOUNTS }],
-        flaggedAmount: [{ $match: { isFraud: true } }, { $group: { _id: null, sum: { $sum: '$amountPaid' } } }],
+        flaggedAmount: [{ $match: { isFraud: true } }, { $group: { _id: null, sum: { $sum: { $ifNull: [usdExpr('amountPaid', 'paymentCurrency'), 0] } } } }],
       } },
     ]).allowDiskUse(true),
     Transaction.find({ jobId, isFraud: true }).sort({ riskScore: -1 }).limit(TOP_ALERTS)

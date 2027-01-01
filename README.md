@@ -296,7 +296,7 @@ it was validated**, and the alerts are ranked and grouped instead:
 | **2. AML scenario rules** | Six rules a regulator recognises run on every analysis right after scoring: *fan-out*, *fan-in*, *structuring* (payments just under the reporting limit), *round trip* (A→B→A), *cycle* (A→B→C→…→A through 3–12 accounts within 96 h, each amount within 20% of the one before in USD; `services/cycles.js`) and *pass-through* (out ≈ in). Measured on all 5 million HI-Small transfers, the cycle rule finds 34 of the 40 labelled cycles of 3+ accounts and 98% of the 230 transfers it marks are laundering (its settings were chosen on the same data). Each rule hit is stored on the transaction, shown as a chip and written into the SAR draft. 300,000 rows: ~7 s. | `runTriage()` |
 | **3. Today's worklist** | The team's daily capacity (default 50) decides how many alerts are handed out: every P1, then the best P2 up to capacity minus the cases closed today. The rest is counted as backlog, never dropped. The page shows the cut-off score capacity sets today. | `GET /api/cases/worklist`, Cases → *Today's worklist* |
 | **4. By account** | One row per sender account with open alerts (alerts, highest score, amount, receivers, rules). Open an account, *Select all*, and close all its alerts in one decision: an analyst investigates customers, not single transfers. | `GET /api/cases/accounts`, Cases → *By account* |
-| **Expected loss order** | *Largest expected loss first* sorts any queue by amount in USD × risk score (fixed approximate rates, `services/money.js`), so the most money at risk is checked first. In the worklist every P1 stays included. | `sort=loss` on `/api/cases`, `/api/cases/worklist` |
+| **Expected loss order** | *Largest expected loss first* sorts any queue by amount in USD × risk score (the US Dollar value stored with each transfer, see *Multi-currency* below), so the most money at risk is checked first. In the worklist every P1 stays included. | `sort=loss` on `/api/cases`, `/api/cases/worklist` |
 | **Risky accounts** | Every account that sent or received an alert, ranked by an account score: 70% riskiest transfer, 20% share of transfers flagged, +5 for more than one, +10 when fraud is confirmed. Same number as on the account profile. No extra model. | `GET /api/accounts`, `services/accountRisk.service.js`, page *Risky accounts* |
 | **Same data uploaded twice** | A file with the same content as an earlier one (whatever its name; SHA-256) is noticed before the analysis: the page asks whether to open the earlier result or run it again (`allowDuplicate=true`). Auditors are only told about their own uploads. On *Risky accounts* and the account profile a transfer that is in several uploads counts once; equal rows inside one file all count. | `upload.controller.js`, `services/distinctTransfers.js`, `UploadPage.jsx` |
 | **5. Suppressions** | A vetted, legitimate pattern (payroll, known supplier) can be kept out of the queue for up to 180 days, with a reason. A suppression never hides a P1 alert. | `/api/triage/suppressions`, Admin → *Alert triage* |
@@ -392,6 +392,27 @@ results may be less reliable. After retraining, rebuild the reference with `pyth
 
 ---
 
+## 💱 Multi-currency: payments sent and received in any currency
+
+Banks send and receive money across borders, so a file can hold payments in any currency. The AI model stays exactly
+as it was trained (no retraining): it knows the 15 currencies of the IBM data. DeepGuard handles the rest around it.
+
+| What | How | Where |
+| --- | --- | --- |
+| **Currency list** | 88 currencies (ISO code, name, common spellings such as *Rs*, *Pakistani Rupee*, *UAE Dirham*) with approximate 2025 reference rates to the US Dollar. *Rupee* alone means the Indian Rupee, as in the training data. No internet service is used. | `config/currencies.js` |
+| **Every amount keeps its original value** | The amount and currency of the file are stored and shown as they are. Each transfer also gets `amountPaidUsd` / `amountReceivedUsd` at the rates of the day it was analysed, so later rate changes do not rewrite earlier results. | `upload.controller.js`, `services/currency.service.js` |
+| **Scoring** | Currencies the model knows go to it unchanged. Any other known currency (PKR, AED, BDT, …) is sent to the model as its US Dollar value, labelled US Dollar. A currency nobody knows keeps its value and is reported. | `converter().modelRow()` |
+| **AML rules across currencies** | Structuring and pass-through compare the US Dollar values, so 10,000 EUR in and 10,700 USD out is a pass-through. Their limits are written in the organization's **base currency** (a PKR bank writes its limit in PKR). | `services/triage.service.js` |
+| **Totals** | Expected loss, risky accounts, the dashboard's flagged amount and the money-trail graph use the stored US Dollar values. | `services/money.js`, `graphModel.js` |
+| **Per organization (bank)** | Admin → *Currencies*: base currency, the rate of any currency, and the bank's own currencies (code, name, rate). A change needs a reason and is in the audit log with old and new rates. Only admins may change it; each bank has its own settings. | `GET/PUT /api/currency`, `CurrencyTab.jsx` |
+| **Told on screen** | The analysis and upload pages say which currencies were converted for scoring (with the rate used) and which were unknown; the PDF report says the same. | `CurrencyNotice` in `components/ui.jsx`, `report.controller.js` |
+
+The rates are reference values, not live market rates: an admin should set the bank's own rates before real use. Earlier
+analyses got their US Dollar values once at start-up (migration `currency_usd_v1`). Tests: `node tests/e2e/currency.js`
+and `tests/unit/currency.test.mjs`.
+
+---
+
 ## ✅ What was verified in this version (and what was not)
 
 Checked by running the code against the **real committed model files**:
@@ -427,8 +448,9 @@ text and e-mail delivery (need live credentials), and the accuracy of the model 
    features are empty and the result is unreliable (the response says so). Upload files for real analysis. History is kept for
    the last 200 000 rows of a job; accounts older than that lose some history.
 2. **Trained on one synthetic world.** The model is specific to `HI-Small_Trans.csv`; other IBM files (`LI-*`, `HI-Medium`)
-   have different accounts/patterns. Uploaded files must use the IBM column layout; unknown currency/format labels are treated
-   as missing values.
+   have different accounts/patterns. Uploaded files must use the IBM column layout. Currencies outside the model's 15 are
+   scored as their US Dollar value (see *Multi-currency*); a currency that is not in the list at all, and unknown payment
+   formats, are treated as missing values.
 3. **Imbalance and drift.** Fraud is 0.1–0.18 %; precision/recall at the chosen threshold are 0.87 / 0.64. Lowering the
    threshold raises recall at the cost of many more alerts (see operating points). Behaviour drifts over time, so periodic
    retraining would be needed in production.

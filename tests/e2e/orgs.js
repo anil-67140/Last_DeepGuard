@@ -226,10 +226,12 @@ function finish() {
   const dSum = (await call(dAdmin, "/cases/summary")).body;
   const aSum = (await call(aAdmin, "/cases/summary")).body;
   // (the two organizations' counts can be equal by chance, so compare Default with itself before/after Acme's work)
+  // Acme's alerts are the model's flags plus the alerts raised by AML rules alone; one of them is now in review.
+  const acmeAlerts = acmeJob.flaggedCount + (acmeJob.triage?.ruleAlerts || 0);
   ok(
     "case summaries are per organization",
-    aSum.in_review === 1 && aSum.untriaged === acmeJob.flaggedCount - 1 && JSON.stringify(dSum) === JSON.stringify(dSumBefore),
-    `acme untriaged=${aSum.untriaged} in_review=${aSum.in_review}; default before=${JSON.stringify(dSumBefore)} after=${JSON.stringify(dSum)}`,
+    aSum.in_review === 1 && aSum.untriaged === acmeAlerts - 1 && JSON.stringify(dSum) === JSON.stringify(dSumBefore),
+    `acme untriaged=${aSum.untriaged} in_review=${aSum.in_review} alerts=${acmeAlerts}; default before=${JSON.stringify(dSumBefore)} after=${JSON.stringify(dSum)}`,
   );
 
   // ── audit trail

@@ -10,6 +10,8 @@
  */
 const FIELDS = ["timestamp", "fromBank", "account", "toBank", "toAccount", "amountPaid", "paymentCurrency", "amountReceived", "receivingCurrency", "paymentFormat"];
 const ROW_NUMBER = /^TX-\d+$/;
+// US Dollar values come along but are not part of the key: two uploads of one transfer may have used other rates
+const USD = ["amountPaidUsd", "amountReceivedUsd"];
 
 const oneAnalysis = (scope) => typeof scope.jobId === "string" || scope.jobId?.$in?.length === 1;
 
@@ -26,6 +28,7 @@ function distinctTransfers(scope) {
       {
         $project: {
           ...Object.fromEntries(FIELDS.map((f) => [f, 1])),
+          ...Object.fromEntries(USD.map((f) => [f, 1])),
           n: { $literal: 1 },
           rows: { $literal: 1 },
           flagged: { $cond: ["$isFraud", 1, 0] },
@@ -40,6 +43,7 @@ function distinctTransfers(scope) {
     {
       $group: {
         _id: { ...key, id, jobId: "$jobId" },
+        ...Object.fromEntries(USD.map((f) => [f, { $max: `$${f}` }])),
         n: { $sum: 1 },
         flagged: { $sum: { $cond: ["$isFraud", 1, 0] } },
         maxRisk: { $max: "$riskScore" },
@@ -49,6 +53,7 @@ function distinctTransfers(scope) {
     {
       $group: {
         _id: { ...Object.fromEntries(FIELDS.map((f) => [f, `$_id.${f}`])), id: "$_id.id" },
+        ...Object.fromEntries(USD.map((f) => [f, { $max: `$${f}` }])),
         n: { $max: "$n" },
         rows: { $sum: "$n" },
         flagged: { $max: "$flagged" },
@@ -56,7 +61,17 @@ function distinctTransfers(scope) {
         avgRisk: { $avg: "$avgRisk" },
       },
     },
-    { $replaceRoot: { newRoot: { $mergeObjects: ["$_id", { n: "$n", rows: "$rows", flagged: "$flagged", maxRisk: "$maxRisk", avgRisk: "$avgRisk" }] } } },
+    {
+      $replaceRoot: {
+        newRoot: {
+          $mergeObjects: [
+            "$_id",
+            { n: "$n", rows: "$rows", flagged: "$flagged", maxRisk: "$maxRisk", avgRisk: "$avgRisk" },
+            Object.fromEntries(USD.map((f) => [f, `$${f}`])),
+          ],
+        },
+      },
+    },
   ];
 }
 

@@ -20,6 +20,7 @@ export const ACTIONS = {
   weights_changed: "Changed the model weights",
   model_config_changed: "Changed the platform's model settings",
   triage_settings_changed: "Changed the alert triage settings",
+  currency_settings_changed: "Changed the currency settings",
   triage_reapplied: "Re-applied the alert triage",
   suppression_added: "Suppressed an account's alerts",
   suppression_removed: "Removed a suppression",

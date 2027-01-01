@@ -213,6 +213,12 @@ export const caseAPI = {
 };
 
 // Alert triage of the organization: team capacity, escalation cut-off, AML rules, suppressions
+// Base currency and conversion rates of the organization
+export const currencyAPI = {
+  get: () => api.get("/currency"),
+  save: (update, reason) => api.put("/currency", { ...update, reason }),
+};
+
 export const triageAPI = {
   settings: () => api.get("/triage/settings"),
   save: (settings, reason) => api.put("/triage/settings", { ...settings, reason }),

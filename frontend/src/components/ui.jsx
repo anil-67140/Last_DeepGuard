@@ -132,6 +132,38 @@ export function DriftWarning({ job, className = "" }) {
   );
 }
 
+/**
+ * What happened to the file's currencies (job.currency, set during the analysis): the ones the AI model was not
+ * trained with are scored at their US Dollar value, and a currency without a rate is left out of the amount rules.
+ */
+export function CurrencyNotice({ job, className = "" }) {
+  const c = job?.currency;
+  if (!c) return null;
+  const conv = Object.entries(c.convertedForModel || {});
+  const unknown = Object.entries(c.unknown || {});
+  if (!conv.length && !unknown.length) return null;
+  const n = (x) => Number(x || 0).toLocaleString();
+  return (
+    <Notice tone={unknown.length ? "warn" : "info"} className={className}>
+      {conv.length > 0 && (
+        <p>
+          <strong className="font-semibold">Converted for scoring:</strong>{" "}
+          {conv.map(([k, rows]) => `${k} (${n(rows)} row${rows === 1 ? "" : "s"}, 1 ${k} = ${c.rates?.[k] ?? "?"} USD)`).join(", ")}. The AI model
+          was trained with 15 currencies, so these amounts were scored as their US Dollar value. The results keep the
+          original amounts.
+        </p>
+      )}
+      {unknown.length > 0 && (
+        <p className={conv.length ? "mt-1" : ""}>
+          <strong className="font-semibold">Unknown currency:</strong>{" "}
+          {unknown.map(([k, rows]) => `${k} (${n(rows)} row${rows === 1 ? "" : "s"})`).join(", ")}. No conversion rate is known, so these amounts
+          are not in US Dollar totals or amount rules. An admin can add the currency under Admin panel → Currencies.
+        </p>
+      )}
+    </Notice>
+  );
+}
+
 /** Friendly empty state with an optional call to action. */
 export function EmptyState({
   icon: Icon,

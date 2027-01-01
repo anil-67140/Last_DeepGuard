@@ -45,12 +45,12 @@ const fail = (res, err) =>
 // One row shape for both untouched alerts (from transactions) and cases.
 const fromTx = (t, fileName) => ({
   ...cases.snapshot(t, fileName),
-  expectedLoss: expectedLoss(t.amountPaid, t.paymentCurrency, t.riskScore),
+  expectedLoss: expectedLoss(t.amountPaid, t.paymentCurrency, t.riskScore, t.amountPaidUsd),
   case: null,
 });
 const fromCase = (c) => {
   const { notes, history, ...rest } = c;
-  return { ...rest, expectedLoss: expectedLoss(c.amount, c.currency, c.riskScore), noteCount: notes?.length || 0, lastNote: notes?.length ? notes[notes.length - 1] : null, case: true };
+  return { ...rest, expectedLoss: expectedLoss(c.amount, c.currency, c.riskScore, c.amountUsd), noteCount: notes?.length || 0, lastNote: notes?.length ? notes[notes.length - 1] : null, case: true };
 };
 
 async function fileNames(jobIds) {
@@ -119,7 +119,7 @@ router.get("/", authenticate, view, async (req, res) => {
       const query = await triage.untriagedFilter(req.orgId, jobScope(ids), extra);
       const [rows, total] = await Promise.all([
         byLoss ? triage.findByLoss(query, (page - 1) * limit, limit) : Transaction.find(query, {
-          jobId: 1, transactionId: 1, account: 1, toAccount: 1, amountPaid: 1, paymentCurrency: 1,
+          jobId: 1, transactionId: 1, account: 1, toAccount: 1, amountPaid: 1, paymentCurrency: 1, amountPaidUsd: 1,
           paymentFormat: 1, timestamp: 1, riskScore: 1, riskLevel: 1, fraudCategory: 1, priority: 1, ruleHits: 1, ruleAlert: 1,
         })
           .sort({ priority: -1, riskScore: -1 })

@@ -29,6 +29,7 @@ const CaseSchema = new mongoose.Schema(
     toAccount: String,
     amount: Number,
     currency: String,
+    amountUsd: Number, // US Dollar value at the rate of the analysis
     paymentFormat: String,
     timestamp: Date,
     riskScore: Number,
